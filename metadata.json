@@ -1,0 +1,8 @@
+{
+  "name": "Tara: Wings of Twilight",
+  "description": "A 2D pixel-art platformer starring Tara the owl-winged explorer—featuring running, jumping, double jumping, wing gliding, crouching, and dashing through a moonlit sanctuary.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
