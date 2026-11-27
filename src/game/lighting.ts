@@ -1,5 +1,6 @@
 import { VIEW_HEIGHT, VIEW_WIDTH } from './level';
 import { SanctuaryLevel } from './level';
+import { StoryRenderContext } from './storyTypes';
 import {
   BiomeId,
   CrystalBurst,
@@ -28,11 +29,30 @@ interface Box {
   y1: number;
 }
 
-const BASE_RAY_COUNT = 28;
+const BASE_RAY_COUNT = 36;
+const LIGHTMAP_SCALE = 1;
 const BASE_ANGLES: number[] = Array.from(
   { length: BASE_RAY_COUNT },
   (_, i) => (Math.PI * 2 * i) / BASE_RAY_COUNT - Math.PI
 );
+
+// Aligned 1-to-1 with HUB_01 cathedral skylight openings in renderer.ts
+export const HUB_SKYLIGHT_PIERS: ReadonlyArray<Box> = [
+  { x0: -40, y0: 0, x1: 136, y1: 176 },
+  { x0: 210, y0: 0, x1: 312, y1: 176 },
+  { x0: 386, y0: 0, x1: 478, y1: 176 },
+  { x0: 552, y0: 0, x1: 690, y1: 176 },
+  { x0: 764, y0: 0, x1: 860, y1: 176 },
+  { x0: 932, y0: 0, x1: 1000, y1: 176 },
+];
+
+export const HUB_SKYLIGHT_OPENINGS: ReadonlyArray<{ x0: number; x1: number }> = [
+  { x0: 136, x1: 210 },
+  { x0: 312, x1: 386 },
+  { x0: 478, x1: 552 },
+  { x0: 690, x1: 764 },
+  { x0: 860, x1: 932 },
+];
 
 function rayBoxDistance(
   ox: number,
@@ -60,12 +80,12 @@ function rayBoxDistance(
 }
 
 const BIOME_AMBIENT: Record<BiomeId, string> = {
-  courtyard: '#53457d',
-  spire: '#484a7d',
-  horizon: '#633f6e',
-  unity: '#5b4585',
-  assembly: '#3e3969',
-  archive: '#574285',
+  courtyard: '#5c4c91',
+  spire: '#4e528c',
+  horizon: '#6b457a',
+  unity: '#604994',
+  assembly: '#464178',
+  archive: '#5d478f',
 };
 
 function smoothstep(t: number): number {
@@ -84,6 +104,14 @@ function lerpHex(hexA: string, hexB: string, t: number): string {
   return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
 }
 
+interface TracedRay {
+  sx: number;
+  sy: number;
+  ex: number;
+  ey: number;
+  dist: number;
+}
+
 export class RayTracedLighting {
   private lightCanvas: HTMLCanvasElement;
   private lctx: CanvasRenderingContext2D;
@@ -91,8 +119,8 @@ export class RayTracedLighting {
 
   constructor() {
     this.lightCanvas = document.createElement('canvas');
-    this.lightCanvas.width = VIEW_WIDTH;
-    this.lightCanvas.height = VIEW_HEIGHT;
+    this.lightCanvas.width = VIEW_WIDTH * LIGHTMAP_SCALE;
+    this.lightCanvas.height = VIEW_HEIGHT * LIGHTMAP_SCALE;
     this.lctx = this.lightCanvas.getContext('2d')!;
   }
 
@@ -108,9 +136,12 @@ export class RayTracedLighting {
     projectiles: Projectile[],
     slashArcs: SlashArc[],
     eruptions: CrystalEruption[],
-    crystalBursts: CrystalBurst[] = []
+    crystalBursts: CrystalBurst[] = [],
+    storyCtx?: StoryRenderContext
   ): void {
     const lctx = this.lctx;
+    lctx.setTransform(LIGHTMAP_SCALE, 0, 0, LIGHTMAP_SCALE, 0, 0);
+    lctx.imageSmoothingEnabled = true;
 
     // 1. Ambient nocturnal shadow floor smoothly blended across active biome & weather transitions
     const bt = smoothstep(biomeTrans.progress);
@@ -121,17 +152,24 @@ export class RayTracedLighting {
       bt
     );
     const weatherColor = (w: WeatherType) =>
-      w === 'stardust' ? '#5b4787' : w === 'aurora' ? '#435478' : biomeBase;
+      w === 'stardust' ? '#513e7d' : w === 'aurora' ? '#3d4d70' : biomeBase;
 
     lctx.globalCompositeOperation = 'source-over';
-    lctx.fillStyle = lerpHex(weatherColor(weatherTrans.from), weatherColor(weatherTrans.to), wt);
+    const isStory = Boolean(storyCtx?.active);
+    const baseAmbient = isStory
+      ? '#43346e'
+      : lerpHex(weatherColor(weatherTrans.from), weatherColor(weatherTrans.to), wt);
+    lctx.fillStyle = baseAmbient;
     lctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
     // 2. Collect visible solid light-blocking geometry in screen space
     const blockers: Box[] = [];
     for (const p of level.platforms) {
-      if (p.oneWay || p.crumbleState === 'broken') continue;
-      if (p.x + p.w < camX - 140 || p.x > camX + VIEW_WIDTH + 140) continue;
+      // In Story Mode HUB_01, elevated bridges & terraces cast dramatic ray-traced shadows too!
+      if (!isStory && p.oneWay) continue;
+      if (isStory && p.kind === 'bounce') continue;
+      if (p.crumbleState === 'broken') continue;
+      if (p.x + p.w < camX - 180 || p.x > camX + VIEW_WIDTH + 180) continue;
       blockers.push({
         x0: p.x - camX,
         y0: p.y - camY,
@@ -140,8 +178,51 @@ export class RayTracedLighting {
       });
     }
 
-    // 3. Directional Ray-Traced Moonlight Shafts from upper-right moon
-    this.drawMoonlightShafts(lctx, blockers, camX);
+    if (storyCtx?.active) {
+      // Clerestory ceiling piers separating the 5 skylight openings
+      for (const pier of HUB_SKYLIGHT_PIERS) {
+        blockers.push({
+          x0: pier.x0 - camX,
+          y0: pier.y0 - camY,
+          x1: pier.x1 - camX,
+          y1: pier.y1 - camY,
+        });
+      }
+
+      // Memory Wall upper stone pediment & slender side buttresses
+      const mx = storyCtx.memoryWallX;
+      const my = storyCtx.memoryWallY;
+      blockers.push(
+        { x0: mx - 36 - camX, y0: my - 90 - camY, x1: mx + 36 - camX, y1: my - 80 - camY },
+        { x0: mx - 34 - camX, y0: my - 80 - camY, x1: mx - 28 - camX, y1: my - camY },
+        { x0: mx + 28 - camX, y0: my - 80 - camY, x1: mx + 34 - camX, y1: my - camY }
+      );
+
+      // Northern Gate twin pillars & overhead crown lintel
+      const gx = storyCtx.northGateX;
+      const gy = storyCtx.northGateY;
+      blockers.push(
+        { x0: gx - 28 - camX, y0: gy - 84 - camY, x1: gx - 16 - camX, y1: gy - camY },
+        { x0: gx + 16 - camX, y0: gy - 84 - camY, x1: gx + 28 - camX, y1: gy - camY },
+        { x0: gx - 32 - camX, y0: gy - 90 - camY, x1: gx + 32 - camX, y1: gy - 82 - camY }
+      );
+
+      // Tablet bases cast subtle sweeping shadows along the atrium floor as Tara moves past
+      for (const tab of level.tablets) {
+        blockers.push({
+          x0: tab.x - 8 - camX,
+          y0: tab.y - 14 - camY,
+          x1: tab.x + 8 - camX,
+          y1: tab.y - camY,
+        });
+      }
+    }
+
+    // 3. Directional Ray-Traced Moonlight Shafts (traced once, used in both lightmap & volumetric pass)
+    const moonRays = isStory
+      ? this.traceStorySkylightShafts(blockers, camX, camY)
+      : this.traceEndlessMoonlightShafts(blockers, camX, camY);
+    this.drawMoonlightShaftsToLightmap(lctx, moonRays, isStory);
 
     // 4. Gather dynamic point lights in screen space
     const lights: LightSource[] = [];
@@ -153,17 +234,33 @@ export class RayTracedLighting {
     lights.push({
       x: px,
       y: py,
-      radius: surging ? 128 : player.dashing ? 112 : player.gliding ? 100 : 88,
+      radius: surging
+        ? 148
+        : player.dashing
+        ? 132
+        : player.gliding
+        ? 120
+        : isStory
+        ? 110
+        : 92,
       innerColor: surging
         ? 'rgba(165, 243, 252, 0.98)'
         : player.dashing
-        ? 'rgba(221, 214, 254, 0.92)'
-        : 'rgba(212, 198, 255, 0.78)',
-      midColor: surging ? 'rgba(56, 189, 248, 0.48)' : 'rgba(167, 139, 250, 0.34)',
+        ? 'rgba(232, 224, 255, 0.96)'
+        : isStory
+        ? 'rgba(238, 230, 255, 0.94)'
+        : 'rgba(218, 206, 255, 0.84)',
+      midColor: surging
+        ? 'rgba(56, 189, 248, 0.5)'
+        : isStory
+        ? 'rgba(162, 128, 248, 0.44)'
+        : 'rgba(167, 139, 250, 0.36)',
       glowColor: surging
         ? 'rgba(103, 232, 249, 0.28)'
         : player.dashing
         ? 'rgba(196, 181, 253, 0.22)'
+        : isStory
+        ? 'rgba(178, 148, 252, 0.13)'
         : 'rgba(167, 139, 250, 0.1)',
       castShadows: true,
     });
@@ -254,6 +351,112 @@ export class RayTracedLighting {
       });
     }
 
+    // Story Mode HUB_01 Ray-Traced Sanctuary Lights (focused radii so shadows remain sharp & vivid)
+    if (storyCtx?.active) {
+      const anchorFlicker = 1 + Math.sin(time * 8.5) * 0.03 + Math.cos(time * 13) * 0.015;
+      // Resting Anchor warm amber-violet shrine firelight
+      lights.push({
+        x: storyCtx.restingAnchorX - camX,
+        y: storyCtx.restingAnchorY - 20 - camY,
+        radius: (storyCtx.anchorActivated ? 112 : 82) * anchorFlicker,
+        innerColor: storyCtx.anchorActivated
+          ? 'rgba(255, 232, 178, 0.96)'
+          : 'rgba(214, 184, 255, 0.84)',
+        midColor: storyCtx.anchorActivated
+          ? 'rgba(218, 148, 72, 0.42)'
+          : 'rgba(140, 102, 212, 0.34)',
+        glowColor: storyCtx.anchorActivated
+          ? 'rgba(232, 178, 92, 0.2)'
+          : 'rgba(132, 92, 188, 0.14)',
+        castShadows: true,
+      });
+
+      // Timo's Map Table Desk Lantern (offset to the lantern prop for realistic side-lighting & underside shadows)
+      for (const npc of storyCtx.npcs) {
+        const lampFlicker = 1 + Math.sin(time * 14 + 1.2) * 0.028 + Math.cos(time * 22) * 0.015;
+        lights.push({
+          x: npc.x + 30 - camX,
+          y: npc.y - 18 - camY,
+          radius: 92 * lampFlicker,
+          innerColor: 'rgba(255, 234, 172, 0.96)',
+          midColor: 'rgba(226, 150, 62, 0.42)',
+          glowColor: 'rgba(251, 191, 36, 0.2)',
+          castShadows: true,
+        });
+      }
+
+      // Memory Wall central mystical rune core (glows from between the twin side pilasters!)
+      lights.push({
+        x: storyCtx.memoryWallX - camX,
+        y: storyCtx.memoryWallY - 42 - camY,
+        radius: storyCtx.memoryWallChecked ? 104 : 84,
+        innerColor: storyCtx.memoryWallChecked
+          ? 'rgba(232, 224, 255, 0.94)'
+          : 'rgba(196, 168, 250, 0.86)',
+        midColor: 'rgba(124, 82, 214, 0.42)',
+        glowColor: 'rgba(168, 128, 245, 0.2)',
+        castShadows: true,
+      });
+
+      // Crystal Training Targets (crisp compact shimmer so they stand out in the Practice Gallery)
+      for (const target of storyCtx.trainingTargets) {
+        const tx = target.x - camX;
+        const ty = target.y - camY;
+        if (tx < -90 || tx > VIEW_WIDTH + 90) continue;
+        lights.push({
+          x: tx,
+          y: ty,
+          radius: target.hit ? 68 : 48,
+          innerColor: target.hit
+            ? 'rgba(254, 242, 198, 0.96)'
+            : 'rgba(206, 178, 255, 0.85)',
+          midColor: target.hit
+            ? 'rgba(218, 168, 72, 0.4)'
+            : 'rgba(126, 82, 206, 0.34)',
+          glowColor: target.hit
+            ? 'rgba(251, 191, 36, 0.22)'
+            : 'rgba(167, 139, 250, 0.16)',
+          castShadows: false,
+        });
+      }
+
+      // Stone Tablets small reading glint above the shadow-casting base
+      for (const tab of level.tablets) {
+        const tx = tab.x - camX;
+        const ty = tab.y - 22 - camY;
+        if (tx < -80 || tx > VIEW_WIDTH + 80) continue;
+        lights.push({
+          x: tx,
+          y: ty,
+          radius: 34,
+          innerColor: 'rgba(232, 222, 255, 0.48)',
+          midColor: 'rgba(167, 139, 250, 0.16)',
+          glowColor: 'rgba(132, 92, 188, 0.08)',
+          castShadows: false,
+        });
+      }
+
+      // Northern Gate portal light pouring outward through its twin pillars
+      const gateFlicker = storyCtx.prologReadyForGate
+        ? 1 + Math.sin(time * 4) * 0.04
+        : 0.78 + Math.sin(time * 13) * 0.22;
+      lights.push({
+        x: storyCtx.northGateX - camX,
+        y: storyCtx.northGateY - 36 - camY,
+        radius: (storyCtx.prologReadyForGate ? 128 : 96) * gateFlicker,
+        innerColor: storyCtx.prologReadyForGate
+          ? 'rgba(238, 232, 255, 0.96)'
+          : 'rgba(252, 204, 88, 0.9)',
+        midColor: storyCtx.prologReadyForGate
+          ? 'rgba(148, 108, 224, 0.48)'
+          : 'rgba(214, 158, 64, 0.38)',
+        glowColor: storyCtx.prologReadyForGate
+          ? 'rgba(168, 130, 245, 0.24)'
+          : 'rgba(245, 180, 66, 0.22)',
+        castShadows: true,
+      });
+    }
+
     // Active Purple Crystal Sword Slash Arcs
     for (const s of slashArcs) {
       const sx = s.x - camX;
@@ -261,11 +464,11 @@ export class RayTracedLighting {
       lights.push({
         x: sx,
         y: sy,
-        radius: 56 + s.comboStep * 14,
+        radius: 62 + s.comboStep * 14,
         innerColor: 'rgba(245, 208, 254, 0.95)',
         midColor: 'rgba(168, 85, 247, 0.45)',
         glowColor: 'rgba(217, 70, 239, 0.3)',
-        castShadows: false,
+        castShadows: isStory,
       });
     }
 
@@ -298,7 +501,7 @@ export class RayTracedLighting {
           ? 110
           : cb.kind === 'bloom'
           ? 86
-          : 54;
+          : 58;
       lights.push({
         x: bx,
         y: by,
@@ -306,7 +509,7 @@ export class RayTracedLighting {
         innerColor: 'rgba(250, 232, 255, 0.96)',
         midColor: 'rgba(217, 70, 239, 0.5)',
         glowColor: 'rgba(232, 121, 249, 0.32)',
-        castShadows: cb.kind === 'supernova' || cb.kind === 'shatter',
+        castShadows: true,
       });
     }
 
@@ -346,7 +549,7 @@ export class RayTracedLighting {
       }
     }
 
-    // Thrown Crystal Projectiles & Enemy Orbs
+    // Thrown Crystal Projectiles & Enemy Orbs (player projectiles cast live sweeping shadows!)
     for (const pr of projectiles) {
       const rx = pr.x - camX;
       const ry = pr.y - camY;
@@ -368,17 +571,17 @@ export class RayTracedLighting {
         y: ry,
         radius:
           pr.kind === 'nova'
-            ? 72
+            ? 84
             : pr.kind === 'comet' || pr.kind === 'vortex'
-            ? 52
+            ? 62
             : pr.kind === 'bolt'
-            ? 44
-            : 34,
+            ? 52
+            : 44,
         innerColor:
-          pr.kind === 'nova' ? 'rgba(250, 232, 255, 0.94)' : 'rgba(232, 121, 249, 0.85)',
-        midColor: 'rgba(147, 51, 234, 0.38)',
-        glowColor: 'rgba(192, 132, 252, 0.24)',
-        castShadows: false,
+          pr.kind === 'nova' ? 'rgba(250, 232, 255, 0.96)' : 'rgba(232, 121, 249, 0.9)',
+        midColor: 'rgba(147, 51, 234, 0.42)',
+        glowColor: 'rgba(192, 132, 252, 0.25)',
+        castShadows: true,
       });
     }
 
@@ -392,13 +595,17 @@ export class RayTracedLighting {
       }
     }
 
-    // 6. Multiply lightmap onto rendered pixel world -> crisp ray-traced shadows!
+    // 6. Multiply lightmap onto rendered world with smooth gradient falloff
     mainCtx.save();
+    mainCtx.imageSmoothingEnabled = true;
+    mainCtx.imageSmoothingQuality = 'high';
     mainCtx.globalCompositeOperation = 'multiply';
-    mainCtx.drawImage(this.lightCanvas, 0, 0);
+    mainCtx.drawImage(this.lightCanvas, 0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
-    // 7. Additive bloom pass for fiery lanterns, Tara dash/glide energy & feathers
+    // 7. Additive volumetric moonbeam pass + surface bounce + subtle point bloom
     mainCtx.globalCompositeOperation = 'lighter';
+    this.drawVolumetricMoonbeams(mainCtx, moonRays, isStory);
+
     for (const light of lights) {
       const grad = mainCtx.createRadialGradient(
         light.x,
@@ -418,41 +625,192 @@ export class RayTracedLighting {
     mainCtx.restore();
   }
 
-  private drawMoonlightShafts(
-    lctx: CanvasRenderingContext2D,
+  private traceStorySkylightShafts(
     blockers: Box[],
-    camX: number
-  ): void {
-    // Ray direction from upper-right crescent moon
+    camX: number,
+    camY: number
+  ): TracedRay[][] {
     const dx = -0.34;
     const dy = 0.94;
-    const step = 16;
-    const offset = ((Math.floor(camX) % step) + step) % step;
+    const step = 4;
+    const segments: TracedRay[][] = [];
 
-    lctx.save();
-    lctx.globalCompositeOperation = 'lighter';
-    for (let sx = -offset; sx < VIEW_WIDTH + 90; sx += step) {
-      // Trace ray from top of viewport downward until it hits a stone roof/pillar
-      let hitDist = VIEW_HEIGHT + 40;
-      for (const b of blockers) {
-        const d = rayBoxDistance(sx, -10, dx, dy, hitDist, b);
+    for (const win of HUB_SKYLIGHT_OPENINGS) {
+      if (win.x1 < camX - 90 || win.x0 > camX + VIEW_WIDTH + 180) continue;
+      let current: TracedRay[] = [];
+      const startY = 176 - camY;
+      let prevDist = -1;
+
+      for (let wx = win.x0 + 2; wx <= win.x1 - 2; wx += step) {
+        const sx = wx - camX;
+        let hitDist = 260;
+        for (let i = 0; i < blockers.length; i++) {
+          const b = blockers[i];
+          if (b.y1 <= startY + 1) continue;
+          const d = rayBoxDistance(sx, startY, dx, dy, hitDist, b);
+          if (d < hitDist) hitDist = d;
+        }
+        if (hitDist < 12) {
+          if (current.length >= 2) segments.push(current);
+          current = [];
+          prevDist = -1;
+          continue;
+        }
+        if (prevDist >= 0 && Math.abs(hitDist - prevDist) > 18) {
+          if (current.length >= 2) segments.push(current);
+          current = [];
+        }
+        current.push({
+          sx,
+          sy: startY,
+          ex: sx + dx * hitDist,
+          ey: startY + dy * hitDist,
+          dist: hitDist,
+        });
+        prevDist = hitDist;
+      }
+      if (current.length >= 2) {
+        segments.push(current);
+      }
+    }
+    return segments;
+  }
+
+  private traceEndlessMoonlightShafts(
+    blockers: Box[],
+    camX: number,
+    camY: number
+  ): TracedRay[][] {
+    const dx = -0.34;
+    const dy = 0.94;
+    const step = 12;
+    const worldStartY = camY - 12;
+    const sy = worldStartY - camY;
+    const worldMinX = Math.floor((camX - 40) / step) * step;
+    const worldMaxX = camX + VIEW_WIDTH + 140;
+    const rays: TracedRay[] = [];
+
+    for (let wx = worldMinX; wx <= worldMaxX; wx += step) {
+      const sx = wx - camX;
+      let hitDist = VIEW_HEIGHT + 60;
+      for (let i = 0; i < blockers.length; i++) {
+        const d = rayBoxDistance(sx, sy, dx, dy, hitDist, blockers[i]);
         if (d < hitDist) hitDist = d;
       }
       if (hitDist < 24) continue;
-      const ex = sx + dx * hitDist;
-      const ey = -10 + dy * hitDist;
-      const grad = lctx.createLinearGradient(sx, 0, ex, ey);
-      grad.addColorStop(0, 'rgba(198, 185, 255, 0.14)');
-      grad.addColorStop(0.7, 'rgba(165, 152, 235, 0.06)');
-      grad.addColorStop(1, 'rgba(165, 152, 235, 0)');
-      lctx.strokeStyle = grad;
-      lctx.lineWidth = 10;
-      lctx.beginPath();
-      lctx.moveTo(sx, -10);
-      lctx.lineTo(ex, ey);
-      lctx.stroke();
+      rays.push({
+        sx,
+        sy,
+        ex: sx + dx * hitDist,
+        ey: sy + dy * hitDist,
+        dist: hitDist,
+      });
+    }
+    return rays.length >= 2 ? [rays] : [];
+  }
+
+  private drawMoonlightShaftsToLightmap(
+    lctx: CanvasRenderingContext2D,
+    beams: TracedRay[][],
+    isStory: boolean
+  ): void {
+    if (beams.length === 0) return;
+    lctx.save();
+    lctx.globalCompositeOperation = 'lighter';
+
+    if (isStory) {
+      for (const poly of beams) {
+        if (poly.length < 2) continue;
+        const first = poly[0];
+        const last = poly[poly.length - 1];
+        const midSx = (first.sx + last.sx) * 0.5;
+        let maxEy = first.ey;
+        let sumEx = 0;
+        for (let i = 0; i < poly.length; i++) {
+          if (poly[i].ey > maxEy) maxEy = poly[i].ey;
+          sumEx += poly[i].ex;
+        }
+        const midEx = sumEx / poly.length;
+
+        const grad = lctx.createLinearGradient(midSx, first.sy, midEx, maxEy);
+        grad.addColorStop(0, 'rgba(220, 226, 255, 0.44)');
+        grad.addColorStop(0.65, 'rgba(194, 200, 255, 0.30)');
+        grad.addColorStop(1, 'rgba(182, 190, 255, 0.22)');
+
+        lctx.fillStyle = grad;
+        lctx.beginPath();
+        lctx.moveTo(first.sx, first.sy);
+        lctx.lineTo(last.sx, last.sy);
+        for (let i = poly.length - 1; i >= 0; i--) {
+          lctx.lineTo(poly[i].ex, poly[i].ey);
+        }
+        lctx.closePath();
+        lctx.fill();
+      }
+    } else {
+      for (const rays of beams) {
+        for (const r of rays) {
+          const grad = lctx.createLinearGradient(r.sx, r.sy, r.ex, r.ey);
+          grad.addColorStop(0, 'rgba(198, 185, 255, 0.14)');
+          grad.addColorStop(0.7, 'rgba(165, 152, 235, 0.06)');
+          grad.addColorStop(1, 'rgba(165, 152, 235, 0)');
+          lctx.strokeStyle = grad;
+          lctx.lineWidth = 10;
+          lctx.beginPath();
+          lctx.moveTo(r.sx, r.sy);
+          lctx.lineTo(r.ex, r.ey);
+          lctx.stroke();
+        }
+      }
     }
     lctx.restore();
+  }
+
+  private drawVolumetricMoonbeams(
+    mainCtx: CanvasRenderingContext2D,
+    beams: TracedRay[][],
+    isStory: boolean
+  ): void {
+    if (!isStory || beams.length === 0) return;
+
+    for (const poly of beams) {
+      if (poly.length < 2) continue;
+      const first = poly[0];
+      const last = poly[poly.length - 1];
+      const midSx = (first.sx + last.sx) * 0.5;
+      let maxEy = first.ey;
+      let sumEx = 0;
+      for (let i = 0; i < poly.length; i++) {
+        if (poly[i].ey > maxEy) maxEy = poly[i].ey;
+        sumEx += poly[i].ex;
+      }
+      const midEx = sumEx / poly.length;
+
+      const grad = mainCtx.createLinearGradient(midSx, first.sy, midEx, maxEy);
+      grad.addColorStop(0, 'rgba(214, 220, 255, 0.14)');
+      grad.addColorStop(0.55, 'rgba(186, 178, 255, 0.075)');
+      grad.addColorStop(1, 'rgba(176, 168, 255, 0.03)');
+
+      mainCtx.fillStyle = grad;
+      mainCtx.beginPath();
+      mainCtx.moveTo(first.sx, first.sy);
+      mainCtx.lineTo(last.sx, last.sy);
+      for (let i = poly.length - 1; i >= 0; i--) {
+        mainCtx.lineTo(poly[i].ex, poly[i].ey);
+      }
+      mainCtx.closePath();
+      mainCtx.fill();
+
+      // Specular surface bounce rim line where the beam hits horizontal floor/bridges
+      mainCtx.strokeStyle = 'rgba(226, 224, 255, 0.24)';
+      mainCtx.lineWidth = 1.5;
+      mainCtx.beginPath();
+      mainCtx.moveTo(first.ex, first.ey);
+      for (let i = 1; i < poly.length; i++) {
+        mainCtx.lineTo(poly[i].ex, poly[i].ey);
+      }
+      mainCtx.stroke();
+    }
   }
 
   private drawRadialLight(lctx: CanvasRenderingContext2D, light: LightSource): void {
@@ -506,9 +864,9 @@ export class RayTracedLighting {
       for (const [cx, cy] of corners) {
         const dx = cx - lx;
         const dy = cy - ly;
-        if (dx * dx + dy * dy <= radius * radius * 1.15) {
+        if (dx * dx + dy * dy <= radius * radius * 1.18) {
           const base = Math.atan2(dy, dx);
-          angles.push(base - 0.0012, base, base + 0.0012);
+          angles.push(base - 0.0014, base, base + 0.0014);
         }
       }
     }
@@ -539,7 +897,7 @@ export class RayTracedLighting {
 
     const grad = lctx.createRadialGradient(lx, ly, 1, lx, ly, radius);
     grad.addColorStop(0, light.innerColor);
-    grad.addColorStop(0.55, light.midColor);
+    grad.addColorStop(0.54, light.midColor);
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     lctx.fillStyle = grad;
     lctx.fillRect(lx - radius, ly - radius, radius * 2, radius * 2);

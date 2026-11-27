@@ -1,3 +1,5 @@
+import { GameMode, StoryHudState } from './storyTypes';
+
 export type GamePhase = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
 
 export type WeatherType = 'clear' | 'stardust' | 'aurora';
@@ -348,4 +350,6 @@ export interface HudSnapshot {
   muted: boolean;
   elapsedSeconds: number;
   spriteReady: boolean;
+  mode: GameMode;
+  story?: StoryHudState;
 }

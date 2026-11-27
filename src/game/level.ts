@@ -22,23 +22,23 @@ export const START_SPAWN_X = 76;
 export const START_SPAWN_Y = 304;
 
 export const BIOME_LABELS: Record<BiomeId, string> = {
-  courtyard: 'First Point',
-  spire: "Watcher's Spire",
-  horizon: 'Broken Horizon',
-  unity: 'Hall of Unity',
-  assembly: 'Silent Assembly',
-  archive: 'Archive of Light',
+  courtyard: 'Aula Cahaya',
+  spire: 'Menara Penjaga',
+  horizon: 'Cakrawala Retak',
+  unity: 'Aula Persatuan',
+  assembly: 'Majelis Senyap',
+  archive: 'Arsip Cahaya',
 };
 
 const BIOME_CYCLE: BiomeId[] = ['courtyard', 'spire', 'horizon', 'unity', 'assembly', 'archive'];
 
 const BIOME_SUBZONES: Record<BiomeId, string[]> = {
-  courtyard: ['Moonlit Courtyard', 'Briar Meadow', 'Lantern Terrace'],
-  spire: ["Watcher's Spire", 'Lens Ramparts', 'Starlight Observatory'],
-  horizon: ['Broken Horizon', 'Gale Wind Canyon', 'Shattered Span'],
-  unity: ['Hall of Unity', 'Twin Colonnade', 'Resonant Causeway'],
-  assembly: ['Silent Assembly', 'Echo Amphitheater', 'Choir Vault'],
-  archive: ['Archive of Light', 'Crystal Stacks', 'Lumen Spindle'],
+  courtyard: ['Taman Cahaya Bulan', 'Padang Duri', 'Teras Lentera'],
+  spire: ['Menara Penjaga', 'Benteng Lensa', 'Balai Bintang'],
+  horizon: ['Cakrawala Retak', 'Ngarai Angin', 'Jembatan Pecah'],
+  unity: ['Aula Persatuan', 'Pilar Kembar', 'Jalur Gema'],
+  assembly: ['Majelis Senyap', 'Panggung Sunyi', 'Ruang Paduan'],
+  archive: ['Arsip Cahaya', 'Rak Kristal', 'Pusat Cahaya'],
 };
 
 export interface SanctuaryLevel {
@@ -159,15 +159,15 @@ export function createSanctuaryLevel(): SanctuaryLevel {
         id: 6,
         x: START_SPAWN_X,
         y: START_SPAWN_Y,
-        zoneName: 'Moonlit Courtyard',
+        zoneName: 'Taman Cahaya Bulan',
         biome: 'courtyard',
         activated: true,
       },
     ],
     tablets: [
-      { x: 112, y: 304, label: 'WALK', keyHint: 'A / D' },
-      { x: 158, y: 304, label: 'CROUCH', keyHint: 'HOLD S' },
-      { x: 308, y: 304, label: 'ATTACK', keyHint: 'LMB / RMB' },
+      { x: 112, y: 304, label: 'JALAN', keyHint: 'A / D' },
+      { x: 158, y: 304, label: 'MENUNDUK', keyHint: 'TAHAN S' },
+      { x: 308, y: 304, label: 'SERANG', keyHint: 'F / KLIK' },
     ],
     frontierX: 746,
     lastExitY: 292,

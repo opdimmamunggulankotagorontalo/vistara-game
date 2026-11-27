@@ -72,10 +72,14 @@ const CRYSTAL_COL_BOUNDS: ReadonlyArray<[number, number]> = [
 // Foot baseline margin from bottom of each row cell in the crystal sprite sheet
 const CRYSTAL_ROW_FOOT_MARGIN: ReadonlyArray<number> = [14, 22, 15, 22];
 
-// Crisp pixel-art output frame sizes (84x84 gives generous margin for all sword swings, crystal storms & eruptions)
+// Logical world draw sizes (preserved for physics/alignment) + 3x high-detail extracted texture scale
 export const FRAME_SIZE = 48;
 export const SWORD_FRAME_SIZE = 84;
 export const CRYSTAL_VFX_SIZE = 64;
+export const SPRITE_TEX_SCALE = 3;
+const FRAME_TEX_SIZE = FRAME_SIZE * SPRITE_TEX_SCALE;
+const SWORD_TEX_SIZE = SWORD_FRAME_SIZE * SPRITE_TEX_SCALE;
+const CRYSTAL_VFX_TEX_SIZE = CRYSTAL_VFX_SIZE * SPRITE_TEX_SCALE;
 
 export const ANIMATION_MAP: Record<ActionState, number[]> = {
   idle: [9, 9, 9, 10],
@@ -409,7 +413,7 @@ function extractCellFrame(
     }
   }
 
-  const out = makeCanvas(FRAME_SIZE, FRAME_SIZE);
+  const out = makeCanvas(FRAME_TEX_SIZE, FRAME_TEX_SIZE);
   const octx = out.getContext('2d', { willReadFrequently: true })!;
   octx.imageSmoothingEnabled = true;
   octx.imageSmoothingQuality = 'high';
@@ -417,18 +421,20 @@ function extractCellFrame(
   if (maxX > minX && maxY > minY) {
     const sw = maxX - minX + 1;
     const sh = maxY - minY + 1;
-    const targetH = 42;
-    const scale = Math.min(targetH / sh, 44 / sw);
+    const targetH = 42 * SPRITE_TEX_SCALE;
+    const scale = Math.min(targetH / sh, (44 * SPRITE_TEX_SCALE) / sw);
     const dw = Math.max(1, Math.round(sw * scale));
     const dh = Math.max(1, Math.round(sh * scale));
-    const dx = Math.round((FRAME_SIZE - dw) / 2);
-    const dy = FRAME_SIZE - 2 - dh;
+    const dx = Math.round((FRAME_TEX_SIZE - dw) / 2);
+    const dy = FRAME_TEX_SIZE - 2 * SPRITE_TEX_SCALE - dh;
     octx.drawImage(work, minX, minY, sw, sh, dx, dy, dw, dh);
 
-    const outImg = octx.getImageData(0, 0, FRAME_SIZE, FRAME_SIZE);
+    const outImg = octx.getImageData(0, 0, FRAME_TEX_SIZE, FRAME_TEX_SIZE);
     const od = outImg.data;
     for (let i = 0; i < od.length; i += 4) {
-      od[i + 3] = od[i + 3] < 92 ? 0 : 255;
+      const a = od[i + 3];
+      if (a < 36) od[i + 3] = 0;
+      else if (a > 180) od[i + 3] = 255;
     }
     octx.putImageData(outImg, 0, 0);
   }
@@ -465,35 +471,37 @@ function extractSwordCellFrame(
     }
   }
 
-  const out = makeCanvas(SWORD_FRAME_SIZE, SWORD_FRAME_SIZE);
+  const out = makeCanvas(SWORD_TEX_SIZE, SWORD_TEX_SIZE);
   const octx = out.getContext('2d', { willReadFrequently: true })!;
   octx.imageSmoothingEnabled = true;
   octx.imageSmoothingQuality = 'high';
 
   if (maxX > minX && maxY > minY) {
-    const UNIFORM_SCALE = 0.34;
+    const UNIFORM_SCALE = 0.34 * SPRITE_TEX_SCALE;
     const sw = maxX - minX + 1;
     const sh = maxY - minY + 1;
     const dw = Math.max(1, Math.round(sw * UNIFORM_SCALE));
     const dh = Math.max(1, Math.round(sh * UNIFORM_SCALE));
 
-    // Center horizontally relative to cell center inside 84x84 canvas (plenty of headroom on all sides)
+    // Center horizontally relative to cell center inside 252x252 canvas
     const cellCenterX = cw / 2;
     const relLeft = (minX - cellCenterX) * UNIFORM_SCALE;
-    const dx = Math.max(0, Math.min(SWORD_FRAME_SIZE - dw, Math.round(SWORD_FRAME_SIZE / 2 + relLeft)));
+    const dx = Math.max(0, Math.min(SWORD_TEX_SIZE - dw, Math.round(SWORD_TEX_SIZE / 2 + relLeft)));
 
     // Anchor vertically relative to row foot baseline
     const footY = ch - footMargin;
     const relBot = (maxY - footY) * UNIFORM_SCALE;
-    const targetFootOutY = SWORD_FRAME_SIZE - 2 + relBot;
-    const dy = Math.max(0, Math.min(SWORD_FRAME_SIZE - dh, Math.round(targetFootOutY - dh)));
+    const targetFootOutY = SWORD_TEX_SIZE - 2 * SPRITE_TEX_SCALE + relBot;
+    const dy = Math.max(0, Math.min(SWORD_TEX_SIZE - dh, Math.round(targetFootOutY - dh)));
 
     octx.drawImage(work, minX, minY, sw, sh, dx, dy, dw, dh);
 
-    const outImg = octx.getImageData(0, 0, SWORD_FRAME_SIZE, SWORD_FRAME_SIZE);
+    const outImg = octx.getImageData(0, 0, SWORD_TEX_SIZE, SWORD_TEX_SIZE);
     const od = outImg.data;
     for (let i = 0; i < od.length; i += 4) {
-      od[i + 3] = od[i + 3] < 96 ? 0 : 255;
+      const a = od[i + 3];
+      if (a < 36) od[i + 3] = 0;
+      else if (a > 180) od[i + 3] = 255;
     }
     octx.putImageData(outImg, 0, 0);
   }
@@ -550,7 +558,7 @@ function extractCrystalVfxFrame(
     }
   }
 
-  const out = makeCanvas(CRYSTAL_VFX_SIZE, CRYSTAL_VFX_SIZE);
+  const out = makeCanvas(CRYSTAL_VFX_TEX_SIZE, CRYSTAL_VFX_TEX_SIZE);
   const octx = out.getContext('2d', { willReadFrequently: true })!;
   octx.imageSmoothingEnabled = true;
   octx.imageSmoothingQuality = 'high';
@@ -558,20 +566,23 @@ function extractCrystalVfxFrame(
   if (maxX > minX && maxY > minY) {
     const sw = maxX - minX + 1;
     const sh = maxY - minY + 1;
-    const scale = Math.min(0.36, (CRYSTAL_VFX_SIZE - 6) / Math.max(sw, sh));
+    const scale = Math.min(
+      0.36 * SPRITE_TEX_SCALE,
+      (CRYSTAL_VFX_TEX_SIZE - 6 * SPRITE_TEX_SCALE) / Math.max(sw, sh)
+    );
     const dw = Math.max(1, Math.round(sw * scale));
     const dh = Math.max(1, Math.round(sh * scale));
-    const dx = Math.round((CRYSTAL_VFX_SIZE - dw) / 2);
-    const dy = Math.round((CRYSTAL_VFX_SIZE - dh) / 2);
+    const dx = Math.round((CRYSTAL_VFX_TEX_SIZE - dw) / 2);
+    const dy = Math.round((CRYSTAL_VFX_TEX_SIZE - dh) / 2);
     octx.drawImage(work, minX, minY, sw, sh, dx, dy, dw, dh);
 
     if (!softMistKey) {
-      const outImg = octx.getImageData(0, 0, CRYSTAL_VFX_SIZE, CRYSTAL_VFX_SIZE);
+      const outImg = octx.getImageData(0, 0, CRYSTAL_VFX_TEX_SIZE, CRYSTAL_VFX_TEX_SIZE);
       const od = outImg.data;
       for (let i = 0; i < od.length; i += 4) {
-        if (od[i + 3] < 48) {
+        if (od[i + 3] < 36) {
           od[i + 3] = 0;
-        } else if (od[i + 3] > 140) {
+        } else if (od[i + 3] > 165) {
           od[i + 3] = 255;
         }
       }
@@ -595,8 +606,9 @@ function createTintedFrame(frame: HTMLCanvasElement, color: string): HTMLCanvasE
 function createFallbackFrames(): ExtractedSprites {
   const frames: HTMLCanvasElement[] = [];
   for (let i = 0; i < 32; i++) {
-    const c = makeCanvas(FRAME_SIZE, FRAME_SIZE);
+    const c = makeCanvas(FRAME_TEX_SIZE, FRAME_TEX_SIZE);
     const ctx = c.getContext('2d')!;
+    ctx.scale(SPRITE_TEX_SCALE, SPRITE_TEX_SCALE);
     ctx.fillStyle = '#2c2142';
     ctx.fillRect(17, 12, 14, 30);
     ctx.fillStyle = '#c8bce8';

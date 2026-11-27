@@ -1,5 +1,11 @@
 import { SoundEngine } from './audio';
 import {
+  createHubWorld,
+  HUB_MAX_X,
+  HUB_SPAWN_X,
+  HUB_SPAWN_Y,
+} from './hubLevel';
+import {
   BIOME_LABELS,
   createSanctuaryLevel,
   ensureChunksAhead,
@@ -12,7 +18,39 @@ import {
   VIEW_WIDTH,
   WORLD_HEIGHT,
 } from './level';
-import { PixelRenderer } from './renderer';
+import { PixelRenderer, RENDER_SCALE } from './renderer';
+import {
+  buildNorthGateDialog,
+  buildRestingAnchorDialog,
+  buildTimoFollowUpDialog,
+  buildTimoIntroDialog,
+  buildWakeUpDialog,
+  HUB_LOCATION_NAME,
+} from './storyData';
+import {
+  applyTimoChoice,
+  createInitialStoryProgress,
+  getActiveObjectiveText,
+  getPrologChecklist,
+  getPrologMissingSteps,
+  isPrologReadyForGate,
+  markMemoryWallChecked,
+  markTrainingTargetHit,
+  parseStorySave,
+  serializeStorySave,
+  STORY_SAVE_KEY,
+} from './storyState';
+import {
+  DialogChoice,
+  DialogLine,
+  DialogSession,
+  GameMode,
+  NpcActor,
+  StoryInteractable,
+  StoryProgress,
+  StoryRenderContext,
+  TrainingTarget,
+} from './storyTypes';
 import {
   ANIMATION_FPS,
   ANIMATION_MAP,
@@ -76,9 +114,9 @@ const BEST_DISTANCE_STORAGE_KEY = 'tara_endless_best_distance';
 
 const WEATHER_ORDER: WeatherType[] = ['clear', 'stardust', 'aurora'];
 const WEATHER_LABELS: Record<WeatherType, string> = {
-  clear: 'Clear Twilight',
-  stardust: 'Falling Stardust',
-  aurora: 'Aurora Gale',
+  clear: 'Senja Cerah',
+  stardust: 'Hujan Bintang',
+  aurora: 'Angin Aurora',
 };
 
 export interface VirtualInputState {
@@ -117,16 +155,16 @@ export class GameEngine {
     progress: 1,
   };
   private camX = 0;
-  private camY = 92;
-  private camZoom = 1;
-  private targetCamZoom = 1;
+  private camY = 128;
+  private camZoom = 1.16;
+  private targetCamZoom = 1.16;
   private timeScale = 1;
   private slowMoTimer = 0;
   private shakeTimer = 0;
   private shakeMagnitude = 0;
   private hitstopTimer = 0;
   private impactFlashTimer = 0;
-  private activeZoneName = 'Moonlit Courtyard';
+  private activeZoneName = 'Taman Cahaya Bulan';
   private reducedMotion = false;
 
   private feathersCollected = 0;
@@ -172,10 +210,21 @@ export class GameEngine {
   private lastHudKey = '';
   private onHudUpdate: (snapshot: HudSnapshot) => void;
 
+  // Story Mode (HUB_01 Prolog) State
+  private mode: GameMode = 'endless';
+  private storyProgress: StoryProgress = createInitialStoryProgress();
+  private hasSavedStory = false;
+  private hubNpcs: NpcActor[] = [];
+  private hubInteractables: StoryInteractable[] = [];
+  private hubTargets: TrainingTarget[] = [];
+  private activeDialog: DialogSession | null = null;
+  private memoryWallOpen = false;
+  private swordTargetHintCd = 0;
+
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
     this.canvas = canvas;
-    this.canvas.width = VIEW_WIDTH;
-    this.canvas.height = VIEW_HEIGHT;
+    this.canvas.width = VIEW_WIDTH * RENDER_SCALE;
+    this.canvas.height = VIEW_HEIGHT * RENDER_SCALE;
     this.ctx = canvas.getContext('2d')!;
     this.onHudUpdate = onHudUpdate;
 
@@ -187,6 +236,11 @@ export class GameEngine {
         const saved = Number(window.localStorage.getItem(BEST_DISTANCE_STORAGE_KEY) || '0');
         if (Number.isFinite(saved) && saved > 0) {
           this.bestDistanceMeters = Math.floor(saved);
+        }
+        const savedStory = parseStorySave(window.localStorage.getItem(STORY_SAVE_KEY));
+        if (savedStory) {
+          this.storyProgress = savedStory;
+          this.hasSavedStory = true;
         }
       } catch {
         // Ignore storage errors
@@ -262,8 +316,20 @@ export class GameEngine {
     this.audio.unlock();
 
     if (!e.repeat) {
+      if (code === 'Escape') {
+        if (this.memoryWallOpen) {
+          this.closeMemoryWall();
+          return;
+        }
+        if (this.activeDialog && !this.activeDialog.awaitingChoice) {
+          this.activeDialog = null;
+          this.emitHud(true);
+          return;
+        }
+      }
+
       if (code === 'Escape' || code === 'KeyP') {
-        if (this.phase === 'PLAYING') {
+        if (this.phase === 'PLAYING' && !this.memoryWallOpen && !this.activeDialog) {
           this.setPhase('PAUSED');
         } else if (this.phase === 'PAUSED') {
           this.setPhase('PLAYING');
@@ -277,7 +343,10 @@ export class GameEngine {
       }
 
       if (this.phase === 'TITLE_MENU' && (code === 'Enter' || code === 'Space')) {
-        this.startGame();
+        const activeEl = document.activeElement;
+        if (!activeEl || activeEl === document.body) {
+          this.startStoryMode(this.hasSavedStory);
+        }
         return;
       }
 
@@ -287,6 +356,32 @@ export class GameEngine {
       }
 
       if (this.phase === 'PLAYING') {
+        if (this.memoryWallOpen) {
+          if (code === 'KeyE' || code === 'Enter' || code === 'Space') {
+            this.closeMemoryWall();
+          }
+          return;
+        }
+
+        if (this.activeDialog) {
+          if (this.activeDialog.awaitingChoice) {
+            if (code === 'Digit1' || code === 'KeyA') {
+              this.selectDialogChoice('A');
+            } else if (code === 'Digit2' || code === 'KeyB') {
+              this.selectDialogChoice('B');
+            }
+          } else if (code === 'KeyE' || code === 'Space' || code === 'Enter') {
+            this.advanceDialog();
+          }
+          return;
+        }
+
+        if (this.mode === 'story' && code === 'KeyE') {
+          if (this.interact()) {
+            return;
+          }
+        }
+
         if (code === 'Space' || code === 'KeyW' || code === 'ArrowUp') {
           this.jumpJustPressed = true;
         }
@@ -395,21 +490,89 @@ export class GameEngine {
   }
 
   public startGame(): void {
+    this.startEndlessMode();
+  }
+
+  private getBaseCamZoom(): number {
+    return this.mode === 'story' ? 1.32 : 1.16;
+  }
+
+  public startEndlessMode(): void {
     this.audio.unlock();
-    this.weather = 'clear';
-    this.activeBiome = 'courtyard';
-    this.weatherTransition = { from: 'clear', to: 'clear', progress: 1 };
-    this.biomeTransition = { from: 'courtyard', to: 'courtyard', progress: 1 };
-    this.camX = 0;
-    this.camY = 92;
+    this.audio.stopGlideHum();
+    this.mode = 'endless';
+    this.activeDialog = null;
+    this.memoryWallOpen = false;
+    this.hubNpcs = [];
+    this.hubInteractables = [];
+    this.hubTargets = [];
+    this.level = createSanctuaryLevel();
+    this.player = this.createInitialPlayer();
+    this.resetTransientRunState();
+    this.activeZoneName = 'Taman Cahaya Bulan';
+    this.snapCameraToPlayer();
     this.setPhase('PLAYING');
   }
 
-  public restartGame(): void {
+  public startStoryMode(continueExisting = true): void {
     this.audio.unlock();
     this.audio.stopGlideHum();
+    this.mode = 'story';
+    this.activeDialog = null;
+    this.memoryWallOpen = false;
+
+    if (!continueExisting) {
+      this.storyProgress = createInitialStoryProgress();
+      this.saveStoryProgress();
+    } else {
+      try {
+        const saved = parseStorySave(window.localStorage.getItem(STORY_SAVE_KEY));
+        if (saved) {
+          this.storyProgress = saved;
+          this.hasSavedStory = true;
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+    }
+
+    const hub = createHubWorld(this.storyProgress);
+    this.level = hub.level;
+    this.hubNpcs = hub.npcs;
+    this.hubInteractables = hub.interactables;
+    this.hubTargets = hub.trainingTargets;
+
+    this.player = this.createInitialPlayer();
+    this.player.x = HUB_SPAWN_X;
+    this.player.y = HUB_SPAWN_Y;
+    this.player.spawnX = HUB_SPAWN_X;
+    this.player.spawnY = HUB_SPAWN_Y;
+    this.resetTransientRunState();
+    this.activeZoneName = HUB_LOCATION_NAME;
+    this.snapCameraToPlayer();
+    this.setPhase('PLAYING');
+
+    if (!this.storyProgress.wokeUp) {
+      this.openDialog('wakeup', buildWakeUpDialog(), 'mark_woke_up');
+    }
+  }
+
+  public returnToTitle(): void {
+    this.audio.stopGlideHum();
+    this.mode = 'endless';
+    this.activeDialog = null;
+    this.memoryWallOpen = false;
+    this.hubNpcs = [];
+    this.hubInteractables = [];
+    this.hubTargets = [];
     this.level = createSanctuaryLevel();
     this.player = this.createInitialPlayer();
+    this.resetTransientRunState();
+    this.snapCameraToPlayer();
+    this.setPhase('TITLE_MENU');
+  }
+
+  private resetTransientRunState(): void {
     this.particles = [];
     this.afterimages = [];
     this.projectiles = [];
@@ -423,8 +586,9 @@ export class GameEngine {
     this.impactFlashTimer = 0;
     this.timeScale = 1;
     this.slowMoTimer = 0;
-    this.camZoom = 1;
-    this.targetCamZoom = 1;
+    const baseZoom = this.getBaseCamZoom();
+    this.camZoom = baseZoom;
+    this.targetCamZoom = baseZoom;
     this.mouseAttackHeld = false;
     this.virtualAttackHeld = false;
     this.elapsedSeconds = 0;
@@ -436,10 +600,14 @@ export class GameEngine {
     this.activeBiome = 'courtyard';
     this.weatherTransition = { from: 'clear', to: 'clear', progress: 1 };
     this.biomeTransition = { from: 'courtyard', to: 'courtyard', progress: 1 };
-    this.activeZoneName = 'Moonlit Courtyard';
-    this.camX = 0;
-    this.camY = 92;
-    this.setPhase('PLAYING');
+  }
+
+  public restartGame(): void {
+    if (this.mode === 'story') {
+      this.startStoryMode(true);
+    } else {
+      this.startEndlessMode();
+    }
   }
 
   public setPhase(next: GamePhase): void {
@@ -608,6 +776,9 @@ export class GameEngine {
       this.setWeatherSmooth(WEATHER_ORDER[idx]);
       const bIdx = Math.floor(this.worldTime / 26);
       this.setBiomeSmooth(getBiomeForChunk(bIdx * 5));
+    } else if (this.mode === 'story') {
+      this.setBiomeSmooth('courtyard');
+      this.setWeatherSmooth(isPrologReadyForGate(this.storyProgress) ? 'stardust' : 'clear');
     } else {
       const dist = this.getDistanceMeters();
       const stage = Math.floor(dist / 160) % WEATHER_ORDER.length;
@@ -677,11 +848,11 @@ export class GameEngine {
       this.slowMoTimer -= dt;
       if (this.slowMoTimer <= 0) {
         this.timeScale = 1;
-        this.targetCamZoom = 1;
+        this.targetCamZoom = this.getBaseCamZoom();
       }
     } else {
       this.timeScale += (1 - this.timeScale) * Math.min(1, dt * 12);
-      this.targetCamZoom = 1;
+      this.targetCamZoom = this.getBaseCamZoom();
     }
 
     this.camZoom += (this.targetCamZoom - this.camZoom) * Math.min(1, dt * 14);
@@ -696,7 +867,18 @@ export class GameEngine {
     const simDt = dt * this.timeScale;
     const prevPlayerY = this.player.y;
     this.stepPlatforms(simDt);
-    this.stepPlayer(simDt);
+    if (!this.activeDialog && !this.memoryWallOpen) {
+      this.stepPlayer(simDt);
+    } else {
+      // Keep Tara smoothly grounded & breathing during dialog / Memory Wall
+      this.player.vx *= 0.72;
+      this.player.gliding = false;
+      this.player.dashing = false;
+      this.player.action = 'idle';
+      this.player.animTimer += dt * ANIMATION_FPS.idle;
+      this.player.animFrame = Math.floor(this.player.animTimer);
+      this.audio.stopGlideHum();
+    }
     this.stepEnemies(simDt);
     this.stepProjectiles(simDt);
     this.stepSlashArcs(simDt);
@@ -704,15 +886,19 @@ export class GameEngine {
     this.stepCrystalBursts(simDt);
     this.stepHitSlashes(simDt);
     this.stepCombatTexts(dt);
-    this.stepInteractions(prevPlayerY);
+    if (!this.activeDialog && !this.memoryWallOpen) {
+      this.stepInteractions(prevPlayerY);
+    }
     this.stepAmbientParticles(simDt);
     this.stepParticles(simDt);
     this.stepAfterimages(simDt);
     this.updateCamera(dt);
 
-    ensureChunksAhead(this.level, this.camX + VIEW_WIDTH + 900);
-    const safePruneX = Math.min(this.camX - 750, this.player.spawnX - 240);
-    pruneChunksBehind(this.level, safePruneX);
+    if (this.mode === 'endless') {
+      ensureChunksAhead(this.level, this.camX + VIEW_WIDTH + 900);
+      const safePruneX = Math.min(this.camX - 750, this.player.spawnX - 240);
+      pruneChunksBehind(this.level, safePruneX);
+    }
 
     this.jumpJustPressed = false;
     this.jumpJustReleased = false;
@@ -868,7 +1054,7 @@ export class GameEngine {
   }
 
   private isManualGlideHeld(): boolean {
-    return this.heldKeys.has('KeyE') || this.heldKeys.has('KeyG');
+    return this.mode === 'story' ? this.heldKeys.has('KeyG') : this.heldKeys.has('KeyE') || this.heldKeys.has('KeyG');
   }
 
   private isAttackHeld(): boolean {
@@ -893,7 +1079,7 @@ export class GameEngine {
           p.crystalEmptyFeedbackCd = 0.45;
           p.attackCooldown = 0.22;
           this.audio.playCrystalEmpty();
-          this.spawnCombatText(p.x, p.y - 34, 'RECHARGING!', '#fbbf24', 1);
+          this.spawnCombatText(p.x, p.y - 34, 'ISI ULANG!', '#fbbf24', 1);
           this.spawnBurst(p.x + p.facing * 8, p.y - 16, 6, '#94a3b8', 'spark');
         }
         return;
@@ -904,7 +1090,7 @@ export class GameEngine {
       if (p.crystalEnergy <= 0) {
         p.crystalOverheated = true;
         this.audio.playCrystalEmpty();
-        this.spawnCombatText(p.x, p.y - 38, 'COOLDOWN!', '#fb7185', 1.15);
+        this.spawnCombatText(p.x, p.y - 38, 'JEDA SEBENTAR!', '#fb7185', 1.15);
       }
     }
 
@@ -1187,7 +1373,7 @@ export class GameEngine {
     this.hitstopTimer = 0.05;
     this.triggerSlowMo(0.32, 0.24, 1.055);
     this.triggerShake(5.5, 0.26);
-    this.spawnCombatText(p.x, p.y - 38, 'SUPERNOVA!', '#f0abfc', 1.25);
+    this.spawnCombatText(p.x, p.y - 38, 'LEDAKAN KRISTAL!', '#f0abfc', 1.2);
 
     // Royal Supernova Core in center
     this.projectiles.push({
@@ -1344,7 +1530,7 @@ export class GameEngine {
     this.hitstopTimer = 0.06;
     this.triggerSlowMo(0.28, 0.26, 1.065);
     this.triggerShake(6.2, 0.28);
-    this.spawnCombatText(ex, ey - 52, 'SHATTER!', '#fae8ff', 1.3);
+    this.spawnCombatText(ex, ey - 52, 'HANCUR!', '#fae8ff', 1.25);
 
     // Massive fountain of rising amethyst shards, blazing embers, ground wave streaks & 5 shockwave rings!
     for (let i = 0; i < 78; i++) {
@@ -1465,7 +1651,7 @@ export class GameEngine {
     this.hitstopTimer = Math.max(this.hitstopTimer, heavy ? 0.055 : 0.028);
     this.triggerShake(heavy ? 4.2 : 2.1, heavy ? 0.16 : 0.09);
     if (heavy) {
-      this.camZoom = Math.max(this.camZoom, 1.036);
+      this.camZoom = Math.max(this.camZoom, this.getBaseCamZoom() + 0.04);
       this.impactFlashTimer = Math.max(this.impactFlashTimer, 0.055);
     }
     this.spawnBurst(enemy.x, midY, heavy ? 34 : 22, '#e879f9', 'spark');
@@ -1497,7 +1683,7 @@ export class GameEngine {
         this.triggerSlowMo(0.36, 0.2, 1.048);
         this.triggerShake(4.8, 0.2);
         this.impactFlashTimer = Math.max(this.impactFlashTimer, 0.1);
-        this.spawnCombatText(enemy.x, bounds.top - 12, 'VANQUISHED!', '#fde68a', 1.2);
+        this.spawnCombatText(enemy.x, bounds.top - 12, 'KALAH!', '#fde68a', 1.15);
       }
 
       this.spawnBurst(enemy.x, midY, isBigKill ? 56 : 38, '#c084fc', 'spark');
@@ -1528,6 +1714,7 @@ export class GameEngine {
     if (p.attackCooldown > 0) p.attackCooldown = Math.max(0, p.attackCooldown - dt);
     if (p.attackTimer > 0) p.attackTimer = Math.max(0, p.attackTimer - dt);
     if (p.crystalEmptyFeedbackCd > 0) p.crystalEmptyFeedbackCd = Math.max(0, p.crystalEmptyFeedbackCd - dt);
+    if (this.swordTargetHintCd > 0) this.swordTargetHintCd = Math.max(0, this.swordTargetHintCd - dt);
 
     // Passive Crystal Energy / Cooldown Recharge
     const notCastingCrystal = !(p.attackTimer > 0 && p.weaponMode === 'crystal');
@@ -1887,8 +2074,26 @@ export class GameEngine {
           this.restoreCrystalEnergy(14);
           this.spawnBurst(pr.x, pr.y, 18, '#67e8f9', 'spark');
           this.spawnRing(pr.x, pr.y, '#ffffff', 1.2);
-          this.spawnCombatText(pr.x, pr.y - 8, 'DEFLECT!', '#67e8f9', 1.0);
+          this.spawnCombatText(pr.x, pr.y - 8, 'TANGKIS!', '#67e8f9', 1.0);
           this.projectiles.splice(i, 1);
+        }
+      }
+
+      // Friendly hint when swinging Sword at a Crystal Throw Training Target in HUB_01
+      if (this.mode === 'story' && this.swordTargetHintCd <= 0) {
+        for (const target of this.hubTargets) {
+          if (target.hit) continue;
+          if (
+            target.x + target.radius >= hitMinX &&
+            target.x - target.radius <= hitMaxX &&
+            target.y + target.radius >= hitTop &&
+            target.y - target.radius <= hitBot
+          ) {
+            this.swordTargetHintCd = 0.7;
+            this.spawnBurst(target.x, target.y, 10, '#b99ae1', 'spark');
+            this.spawnCombatText(target.x, target.y - 18, 'GANTI LEMPAR KRISTAL [Q]!', '#fde68a', 0.9);
+            break;
+          }
         }
       }
     } else if (p.attackTimer > 0 && p.weaponMode === 'crystal') {
@@ -1916,7 +2121,7 @@ export class GameEngine {
       }
     }
 
-    if (p.x > this.maxXReached) {
+    if (this.mode === 'endless' && p.x > this.maxXReached) {
       this.maxXReached = p.x;
       this.saveBestDistance(this.getDistanceMeters());
     }
@@ -1964,6 +2169,29 @@ export class GameEngine {
       const fps = ANIMATION_FPS[p.action];
       p.animTimer += dt * fps;
       p.animFrame = Math.floor(p.animTimer);
+    }
+
+    if (this.mode === 'story') {
+      let changed = false;
+      if (!this.storyProgress.movedLeftOrRight && Math.abs(p.vx) > 25) {
+        this.storyProgress = { ...this.storyProgress, movedLeftOrRight: true };
+        changed = true;
+      }
+      if (
+        !this.storyProgress.jumpedOrGlided &&
+        (p.action === 'jump' || p.action === 'double_jump' || p.action === 'glide')
+      ) {
+        this.storyProgress = { ...this.storyProgress, jumpedOrGlided: true };
+        changed = true;
+      }
+      if (!this.storyProgress.dashed && p.dashing) {
+        this.storyProgress = { ...this.storyProgress, dashed: true };
+        changed = true;
+      }
+      if (changed) {
+        this.saveStoryProgress();
+        this.emitHud(true);
+      }
     }
   }
 
@@ -2367,25 +2595,41 @@ export class GameEngine {
       }
 
       let removeProjectile = false;
-      for (let j = this.level.enemies.length - 1; j >= 0; j--) {
-        const e = this.level.enemies[j];
-        if (pr.hitIds && pr.hitIds.includes(e.id)) continue;
-        const eb = this.getEnemyBounds(e);
-        if (
-          pr.x + pr.radius >= eb.left &&
-          pr.x - pr.radius <= eb.right &&
-          pr.y + pr.radius >= eb.top &&
-          pr.y - pr.radius <= eb.bottom
-        ) {
-          this.damageEnemy(e, pr.damage, pr.x, false);
-          if (pr.hitIds) pr.hitIds.push(e.id);
-          if (pr.pierceLeft && pr.pierceLeft > 0) {
-            pr.pierceLeft -= 1;
-            this.spawnBurst(pr.x, pr.y, 12, '#fae8ff', 'spark');
-          } else {
+
+      if (this.mode === 'story') {
+        for (const target of this.hubTargets) {
+          const dx = pr.x - target.x;
+          const dy = pr.y - target.y;
+          const hitDist = pr.radius + target.radius + 3;
+          if (dx * dx + dy * dy <= hitDist * hitDist) {
+            this.handleTrainingTargetHit(target, pr.x, pr.y);
             removeProjectile = true;
+            break;
           }
-          break;
+        }
+      }
+
+      if (!removeProjectile) {
+        for (let j = this.level.enemies.length - 1; j >= 0; j--) {
+          const e = this.level.enemies[j];
+          if (pr.hitIds && pr.hitIds.includes(e.id)) continue;
+          const eb = this.getEnemyBounds(e);
+          if (
+            pr.x + pr.radius >= eb.left &&
+            pr.x - pr.radius <= eb.right &&
+            pr.y + pr.radius >= eb.top &&
+            pr.y - pr.radius <= eb.bottom
+          ) {
+            this.damageEnemy(e, pr.damage, pr.x, false);
+            if (pr.hitIds) pr.hitIds.push(e.id);
+            if (pr.pierceLeft && pr.pierceLeft > 0) {
+              pr.pierceLeft -= 1;
+              this.spawnBurst(pr.x, pr.y, 12, '#fae8ff', 'spark');
+            } else {
+              removeProjectile = true;
+            }
+            break;
+          }
         }
       }
 
@@ -2560,7 +2804,7 @@ export class GameEngine {
             this.audio.playBouncePad();
             this.spawnBurst(plat.x + plat.w / 2, plat.y, 20, '#f0abfc', 'spark');
             this.spawnRing(plat.x + plat.w / 2, plat.y, '#67e8f9', 1.45);
-            this.spawnCombatText(plat.x + plat.w / 2, plat.y - 12, 'SPRING!', '#67e8f9', 0.9);
+            this.spawnCombatText(plat.x + plat.w / 2, plat.y - 12, 'LOMPAT TINGGI!', '#67e8f9', 0.9);
             return;
           }
 
@@ -2766,16 +3010,17 @@ export class GameEngine {
       this.audio.playCrystalReady();
       this.spawnBurst(p.x, p.y - 16, 16, '#f0abfc', 'spark');
       this.spawnRing(p.x, p.y - 16, '#67e8f9', 1.25);
-      this.spawnCombatText(p.x, p.y - 34, 'CRYSTAL READY!', '#67e8f9', 1.0);
+      this.spawnCombatText(p.x, p.y - 34, 'KRISTAL PENUH!', '#67e8f9', 1.0);
     }
   }
 
-  private triggerSlowMo(scale: number, duration: number, zoom = 1.045): void {
+  private triggerSlowMo(scale: number, duration: number, zoomOffset = 1.045): void {
     if (this.reducedMotion) return;
     this.timeScale = Math.min(this.timeScale, scale);
     this.slowMoTimer = Math.max(this.slowMoTimer, duration);
-    this.targetCamZoom = Math.max(this.targetCamZoom, zoom);
-    this.camZoom = Math.max(this.camZoom, zoom);
+    const zoomed = this.getBaseCamZoom() + Math.max(0, zoomOffset - 1);
+    this.targetCamZoom = Math.max(this.targetCamZoom, zoomed);
+    this.camZoom = Math.max(this.camZoom, zoomed);
     if (scale <= 0.34) {
       this.audio.playSlowMoBoom();
     }
@@ -2936,15 +3181,290 @@ export class GameEngine {
     this.shakeTimer = duration;
   }
 
-  private updateCamera(dt: number): void {
+  private getCameraTargets(): { targetX: number; targetY: number } {
     const p = this.player;
-    const lookAhead = p.facing * 42 + p.vx * 0.14;
-    const targetX = Math.max(0, p.x - VIEW_WIDTH / 2 + lookAhead);
-    const targetY = Math.max(0, Math.min(WORLD_HEIGHT - VIEW_HEIGHT, p.y - VIEW_HEIGHT * 0.64));
+    const z = Math.max(1, this.camZoom);
+    const halfVisW = VIEW_WIDTH / 2 / z;
+    const halfVisH = VIEW_HEIGHT / 2 / z;
+    const minCamX = halfVisW - VIEW_WIDTH / 2;
+    const maxCamX = this.mode === 'story' ? Math.max(minCamX, HUB_MAX_X - VIEW_WIDTH / 2 - halfVisW) : Infinity;
+    const minCamY = halfVisH - VIEW_HEIGHT / 2;
+    const maxCamY = Math.max(minCamY, WORLD_HEIGHT - VIEW_HEIGHT / 2 - halfVisH);
 
+    const lookAhead = p.facing * 34 + p.vx * 0.14;
+    const rawX = p.x - VIEW_WIDTH / 2 + lookAhead;
+    const targetX = Math.max(minCamX, Math.min(maxCamX, rawX));
+    const rawY = p.y - VIEW_HEIGHT * 0.62;
+    const targetY = Math.max(minCamY, Math.min(maxCamY, rawY));
+    return { targetX, targetY };
+  }
+
+  private snapCameraToPlayer(): void {
+    const { targetX, targetY } = this.getCameraTargets();
+    this.camX = targetX;
+    this.camY = targetY;
+  }
+
+  private updateCamera(dt: number): void {
+    const { targetX, targetY } = this.getCameraTargets();
     const smooth = 1 - Math.exp(-8.5 * dt);
     this.camX += (targetX - this.camX) * smooth;
     this.camY += (targetY - this.camY) * smooth;
+  }
+
+  private getNearbyInteractable(): StoryInteractable | null {
+    if (this.mode !== 'story' || this.phase !== 'PLAYING') return null;
+    const p = this.player;
+    let best: StoryInteractable | null = null;
+    let bestDist = Infinity;
+    for (const item of this.hubInteractables) {
+      const dx = Math.abs(p.x - item.x);
+      const dy = Math.abs(p.y - item.y);
+      if (dx <= item.radiusX && dy <= item.radiusY && dx < bestDist) {
+        best = item;
+        bestDist = dx;
+      }
+    }
+    return best;
+  }
+
+  private buildStoryRenderContext(): StoryRenderContext | undefined {
+    if (this.mode !== 'story' || this.phase === 'TITLE_MENU') return undefined;
+    const nearby = !this.activeDialog && !this.memoryWallOpen ? this.getNearbyInteractable() : null;
+    return {
+      active: true,
+      npcs: this.hubNpcs,
+      trainingTargets: this.hubTargets,
+      memoryWallX: 462,
+      memoryWallY: 304,
+      memoryWallChecked: this.storyProgress.memoryWallChecked,
+      restingAnchorX: 164,
+      restingAnchorY: 304,
+      anchorActivated: this.storyProgress.anchorActivated,
+      northGateX: 892,
+      northGateY: 304,
+      prologReadyForGate: isPrologReadyForGate(this.storyProgress),
+      nearbyPrompt: nearby
+        ? {
+            x: nearby.x,
+            y:
+              nearby.kind === 'memory_wall'
+                ? nearby.y - 96
+                : nearby.kind === 'north_gate'
+                  ? nearby.y - 104
+                  : nearby.y - 36,
+            label: nearby.label,
+            keyHint: nearby.keyHint,
+          }
+        : null,
+    };
+  }
+
+  private saveStoryProgress(): void {
+    this.hasSavedStory = true;
+    try {
+      window.localStorage.setItem(STORY_SAVE_KEY, serializeStorySave(this.storyProgress));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private openDialog(
+    id: string,
+    lines: DialogLine[],
+    onCompleteEffect?: DialogSession['onCompleteEffect']
+  ): void {
+    if (lines.length === 0) return;
+    const first = lines[0];
+    this.activeDialog = {
+      id,
+      lines,
+      lineIndex: 0,
+      awaitingChoice: Boolean(first.choices && first.choices.length > 0),
+      onCompleteEffect,
+    };
+    this.audio.playDialogBlip(first.speaker);
+    this.emitHud(true);
+  }
+
+  public interact(): boolean {
+    if (this.mode !== 'story' || this.phase !== 'PLAYING') return false;
+    if (this.memoryWallOpen) {
+      this.closeMemoryWall();
+      return true;
+    }
+    if (this.activeDialog) {
+      if (!this.activeDialog.awaitingChoice) {
+        this.advanceDialog();
+      }
+      return true;
+    }
+
+    const nearby = this.getNearbyInteractable();
+    if (!nearby) return false;
+
+    this.audio.unlock();
+    if (nearby.kind === 'npc_timo') {
+      if (!this.storyProgress.metTimo) {
+        this.openDialog('timo_intro', buildTimoIntroDialog(), 'mark_timo_met');
+      } else {
+        this.openDialog('timo_follow', buildTimoFollowUpDialog(this.storyProgress));
+      }
+      return true;
+    }
+
+    if (nearby.kind === 'memory_wall') {
+      this.openMemoryWall();
+      return true;
+    }
+
+    if (nearby.kind === 'resting_anchor') {
+      const firstTime = !this.storyProgress.anchorActivated;
+      this.hearts = MAX_HEARTS;
+      this.player.crystalEnergy = MAX_CRYSTAL_ENERGY;
+      this.player.crystalOverheated = false;
+      this.player.spawnX = nearby.x;
+      this.player.spawnY = nearby.y;
+      const anchorLantern = this.level.lanterns.find((l) => l.id === 801);
+      if (anchorLantern) anchorLantern.activated = true;
+      this.storyProgress = { ...this.storyProgress, anchorActivated: true };
+      this.saveStoryProgress();
+      this.audio.playLanternActivate();
+      this.spawnBurst(nearby.x, nearby.y - 18, 24, '#c9a84c', 'spark');
+      this.spawnRing(nearby.x, nearby.y - 18, '#ede6f8', 1.4);
+      this.openDialog('resting_anchor', buildRestingAnchorDialog(firstTime));
+      return true;
+    }
+
+    if (nearby.kind === 'north_gate') {
+      const ready = isPrologReadyForGate(this.storyProgress);
+      const missing = getPrologMissingSteps(this.storyProgress);
+      if (ready) {
+        this.storyProgress = { ...this.storyProgress, gatePreviewed: true };
+        const gateLantern = this.level.lanterns.find((l) => l.id === 802);
+        if (gateLantern) gateLantern.activated = true;
+        this.saveStoryProgress();
+        this.audio.playBiomeEnter();
+        this.spawnBurst(nearby.x, nearby.y - 38, 32, '#c9a84c', 'spark');
+        this.spawnRing(nearby.x, nearby.y - 38, '#ede6f8', 1.7);
+      } else {
+        this.audio.playDialogBlip('GATE');
+      }
+      this.openDialog('north_gate', buildNorthGateDialog(ready, missing));
+      return true;
+    }
+
+    return false;
+  }
+
+  public advanceDialog(): void {
+    const dlg = this.activeDialog;
+    if (!dlg || dlg.awaitingChoice) return;
+
+    const currentLine = dlg.lines[dlg.lineIndex];
+    // For branched Timo intro lines, jumping to end completes dialog cleanly
+    const isTimoBranchEnd = dlg.id === 'timo_intro' && dlg.lineIndex >= 2;
+    const nextIdx = dlg.lineIndex + 1;
+
+    if (isTimoBranchEnd || nextIdx >= dlg.lines.length) {
+      const effect = dlg.onCompleteEffect;
+      this.activeDialog = null;
+      if (effect === 'mark_woke_up') {
+        this.storyProgress = { ...this.storyProgress, wokeUp: true };
+        this.saveStoryProgress();
+      } else if (effect === 'mark_timo_met' && !this.storyProgress.metTimo) {
+        this.storyProgress = { ...this.storyProgress, metTimo: true };
+        this.saveStoryProgress();
+      }
+      this.audio.playDialogBlip(currentLine.speaker);
+      this.emitHud(true);
+      return;
+    }
+
+    const nextLine = dlg.lines[nextIdx];
+    this.activeDialog = {
+      ...dlg,
+      lineIndex: nextIdx,
+      awaitingChoice: Boolean(nextLine.choices && nextLine.choices.length > 0),
+    };
+    this.audio.playDialogBlip(nextLine.speaker);
+    this.emitHud(true);
+  }
+
+  public selectDialogChoice(choiceId: DialogChoice['id']): void {
+    const dlg = this.activeDialog;
+    if (!dlg || !dlg.awaitingChoice) return;
+    const current = dlg.lines[dlg.lineIndex];
+    const picked = current.choices?.find((c) => c.id === choiceId);
+    if (!picked) return;
+
+    if (picked.effect === 'timo_gift_shards' || picked.effect === 'timo_guide_atrium') {
+      const prevShards = this.storyProgress.facetShards;
+      this.storyProgress = applyTimoChoice(this.storyProgress, choiceId);
+      this.saveStoryProgress();
+      if (this.storyProgress.facetShards > prevShards) {
+        this.spawnCombatText(this.player.x, this.player.y - 36, '+15 KEPING CAHAYA!', '#fde68a', 1.1);
+        this.spawnBurst(this.player.x, this.player.y - 20, 22, '#c9a84c', 'spark');
+      }
+      this.audio.playStoryChime();
+    }
+
+    const nextIdx = picked.nextLineIndex ?? dlg.lineIndex + 1;
+    if (nextIdx >= dlg.lines.length) {
+      this.activeDialog = null;
+    } else {
+      const nextLine = dlg.lines[nextIdx];
+      this.activeDialog = {
+        ...dlg,
+        lineIndex: nextIdx,
+        awaitingChoice: Boolean(nextLine.choices && nextLine.choices.length > 0),
+      };
+    }
+    this.emitHud(true);
+  }
+
+  public openMemoryWall(): void {
+    if (this.mode !== 'story') return;
+    this.activeDialog = null;
+    this.memoryWallOpen = true;
+    if (!this.storyProgress.memoryWallChecked) {
+      this.storyProgress = markMemoryWallChecked(this.storyProgress);
+      this.saveStoryProgress();
+      this.spawnBurst(462, 266, 22, '#b99ae1', 'spark');
+    }
+    this.audio.playStoryChime();
+    this.emitHud(true);
+  }
+
+  public closeMemoryWall(): void {
+    if (!this.memoryWallOpen) return;
+    this.memoryWallOpen = false;
+    this.audio.playDialogBlip('MEMORY');
+    this.emitHud(true);
+  }
+
+  private handleTrainingTargetHit(target: TrainingTarget, hitX: number, hitY: number): void {
+    const res = markTrainingTargetHit(this.storyProgress, target.id);
+    if (res.newlyHit) {
+      target.hit = true;
+      this.storyProgress = res.progress;
+      this.saveStoryProgress();
+      this.audio.playTrainingTargetHit(res.justCompletedAll);
+      this.spawnBurst(target.x, target.y, res.justCompletedAll ? 36 : 22, '#c9a84c', 'spark');
+      this.spawnRing(target.x, target.y, '#ede6f8', res.justCompletedAll ? 1.8 : 1.3);
+      this.spawnCombatText(
+        target.x,
+        target.y - 18,
+        res.justCompletedAll ? 'LATIHAN SELESAI! +10 KEPING' : 'TEPAT SASARAN!',
+        res.justCompletedAll ? '#fde68a' : '#f0abfc',
+        res.justCompletedAll ? 1.15 : 0.95
+      );
+      this.emitHud(true);
+    } else {
+      this.audio.playDialogBlip('MEMORY');
+      this.spawnBurst(hitX, hitY, 10, '#b99ae1', 'spark');
+      this.spawnRing(target.x, target.y, '#c9a84c', 1.0);
+    }
   }
 
   private draw(): void {
@@ -2976,7 +3496,8 @@ export class GameEngine {
       this.crystalBursts,
       this.hitSlashes,
       this.combatTexts,
-      this.impactFlashTimer > 0 ? this.impactFlashTimer / 0.14 : 0
+      this.impactFlashTimer > 0 ? this.impactFlashTimer / 0.14 : 0,
+      this.buildStoryRenderContext()
     );
   }
 
@@ -2992,6 +3513,11 @@ export class GameEngine {
     const crystalTenths = Math.ceil(p.crystalTimer * 10);
     const activeCombo = p.comboResetTimer > 0 ? p.comboStep + 1 : 0;
     const energyRounded = Math.round(p.crystalEnergy);
+    const nearby = this.getNearbyInteractable();
+    const storySig =
+      this.mode === 'story' || this.phase === 'TITLE_MENU'
+        ? `${this.mode}|${this.hasSavedStory}|${this.storyProgress.metTimo}|${this.storyProgress.memoryWallChecked}|${this.storyProgress.movedLeftOrRight}|${this.storyProgress.jumpedOrGlided}|${this.storyProgress.dashed}|${this.storyProgress.crystalTargetIdsHit.length}|${this.storyProgress.anchorActivated}|${this.storyProgress.gatePreviewed}|${this.storyProgress.facetShards}|${this.memoryWallOpen}|${nearby?.id ?? ''}|${this.activeDialog?.id ?? ''}:${this.activeDialog?.lineIndex ?? -1}:${this.activeDialog?.awaitingChoice ?? false}`
+        : this.mode;
 
     const key = `${this.phase}|${p.action}|${p.grounded}|${p.airJumpsLeft}|${dashReady}|${Math.round(
       dashCooldownRatio * 20
@@ -3001,7 +3527,7 @@ export class GameEngine {
       this.bestDistanceMeters
     }|${this.hearts}|${this.activeBiome}|${this.activeZoneName}|${this.weather}|${crystalTenths}|${windRounded}|${this.audio.isMuted()}|${sec}|${
       this.sprites.loadedFromSheet
-    }`;
+    }|${storySig}`;
 
     if (!force && key === this.lastHudKey) return;
     this.lastHudKey = key;
@@ -3037,6 +3563,22 @@ export class GameEngine {
       muted: this.audio.isMuted(),
       elapsedSeconds: sec,
       spriteReady: this.sprites.loadedFromSheet,
+      mode: this.mode,
+      story: {
+        mode: this.mode,
+        locationName: HUB_LOCATION_NAME,
+        facetShards: this.storyProgress.facetShards,
+        activeObjective: getActiveObjectiveText(this.storyProgress),
+        checklist: getPrologChecklist(this.storyProgress),
+        prologComplete: isPrologReadyForGate(this.storyProgress),
+        nearbyPrompt: nearby
+          ? { id: nearby.id, kind: nearby.kind, label: nearby.label }
+          : null,
+        activeDialog: this.activeDialog ? { ...this.activeDialog } : null,
+        memoryWallOpen: this.memoryWallOpen,
+        hasSavedStory: this.hasSavedStory,
+        progress: this.storyProgress,
+      },
     });
   }
 }

@@ -1,4 +1,4 @@
-import { RayTracedLighting } from './lighting';
+import { HUB_SKYLIGHT_OPENINGS, HUB_SKYLIGHT_PIERS, RayTracedLighting } from './lighting';
 import { SanctuaryLevel, VIEW_HEIGHT, VIEW_WIDTH } from './level';
 import {
   ANIMATION_MAP,
@@ -10,6 +10,7 @@ import {
   SWORD_ERUPTION_FRAME,
   SWORD_FRAME_SIZE,
 } from './spriteSheet';
+import { StoryRenderContext } from './storyTypes';
 import {
   Afterimage,
   BiomeId,
@@ -57,6 +58,8 @@ interface Firefly {
   speed: number;
 }
 
+export const RENDER_SCALE = 3;
+
 export class PixelRenderer {
   private stars: Star[] = [];
   private fireflies: Firefly[] = [];
@@ -103,8 +106,10 @@ export class PixelRenderer {
     crystalBursts: CrystalBurst[] = [],
     hitSlashes: HitSlashEffect[] = [],
     combatTexts: CombatText[] = [],
-    impactFlash = 0
+    impactFlash = 0,
+    storyCtx?: StoryRenderContext
   ): void {
+    ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
     const cx = Math.round(camX + shakeX);
@@ -151,6 +156,9 @@ export class PixelRenderer {
     ctx.translate(-cx, -cy);
 
     this.drawUpdrafts(ctx, time, level);
+    if (storyCtx?.active) {
+      this.drawStoryHubArchitecture(ctx, time, storyCtx);
+    }
     this.drawTablets(ctx, level);
     this.drawLanterns(ctx, time, level);
 
@@ -165,6 +173,10 @@ export class PixelRenderer {
     this.drawCrystals(ctx, time, cx, level);
     this.drawHeartPickups(ctx, time, cx, level);
     this.drawFireflies(ctx, time, windStrength, cx);
+
+    if (storyCtx?.active) {
+      this.drawStoryNpcs(ctx, time, player, storyCtx);
+    }
 
     // Detailed Scary Enemies + Alert Markers + HP Bars
     this.drawEnemies(ctx, time, cx, level.enemies);
@@ -196,12 +208,17 @@ export class PixelRenderer {
       projectiles,
       slashArcs,
       eruptions,
-      crystalBursts
+      crystalBursts,
+      storyCtx
     );
 
     // 8. Emissive Combat Effects (Eruptions, Crystal Bursts, Slash Energy, Projectiles, Hit Slashes, Sparks, Combat Text)
     ctx.save();
     ctx.translate(-cx, -cy);
+    if (storyCtx?.active) {
+      this.drawTrainingTargets(ctx, time, storyCtx);
+      this.drawInteractPrompt(ctx, time, storyCtx);
+    }
     this.drawCrystalEruptions(ctx, time, eruptions, sprites);
     this.drawCrystalBursts(ctx, time, crystalBursts, sprites);
     this.drawSlashArcs(ctx, slashArcs);
@@ -558,18 +575,23 @@ export class PixelRenderer {
       const tx = Math.round(t.x);
       const ty = Math.round(t.y);
       ctx.fillStyle = '#2b2248';
-      ctx.fillRect(tx - 16, ty - 26, 32, 26);
-      ctx.fillStyle = '#3f3369';
-      ctx.fillRect(tx - 15, ty - 25, 30, 2);
+      ctx.fillRect(tx - 24, ty - 28, 48, 28);
+      ctx.fillStyle = '#4f3f85';
+      ctx.fillRect(tx - 23, ty - 27, 46, 2);
       ctx.fillStyle = '#1c1533';
-      ctx.fillRect(tx - 14, ty - 22, 28, 19);
+      ctx.fillRect(tx - 22, ty - 24, 44, 21);
 
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
       ctx.textAlign = 'center';
-      ctx.font = 'bold 6px "JetBrains Mono", monospace';
-      ctx.fillStyle = '#c4b5fd';
-      ctx.fillText(t.label, tx, ty - 14);
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillText(t.keyHint, tx, ty - 6);
+      ctx.font = 'bold 13px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#e9d5ff';
+      ctx.fillText(t.label, 0, -16 * RENDER_SCALE);
+      ctx.font = 'bold 12px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText(t.keyHint, 0, -6 * RENDER_SCALE);
+      ctx.restore();
     }
   }
 
@@ -1118,11 +1140,13 @@ export class PixelRenderer {
       if (!frame) continue;
       const alpha = Math.max(0, (img.life / img.maxLife) * 0.62);
       ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.globalAlpha = alpha;
       ctx.translate(Math.round(img.x), Math.round(img.y));
       ctx.rotate(img.leanAngle);
       ctx.scale(img.facing * img.scaleX, img.scaleY);
-      ctx.drawImage(frame, -FRAME_SIZE / 2, -FRAME_SIZE + 2);
+      ctx.drawImage(frame, -FRAME_SIZE / 2, -FRAME_SIZE + 2, FRAME_SIZE, FRAME_SIZE);
       ctx.restore();
     }
   }
@@ -1245,10 +1269,18 @@ export class PixelRenderer {
 
       if (swordFrame) {
         ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.translate(Math.round(player.x), Math.round(player.y));
         ctx.rotate(player.leanAngle);
         ctx.scale(player.facing * player.scaleX, player.scaleY);
-        ctx.drawImage(swordFrame, -SWORD_FRAME_SIZE / 2, -SWORD_FRAME_SIZE + 2);
+        ctx.drawImage(
+          swordFrame,
+          -SWORD_FRAME_SIZE / 2,
+          -SWORD_FRAME_SIZE + 2,
+          SWORD_FRAME_SIZE,
+          SWORD_FRAME_SIZE
+        );
         ctx.restore();
         return;
       }
@@ -1287,20 +1319,30 @@ export class PixelRenderer {
           ctx.restore();
         }
         ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.translate(Math.round(player.x), Math.round(player.y));
         ctx.rotate(player.leanAngle);
         ctx.scale(player.facing * player.scaleX, player.scaleY);
-        ctx.drawImage(crystalFrame, -SWORD_FRAME_SIZE / 2, -SWORD_FRAME_SIZE + 2);
+        ctx.drawImage(
+          crystalFrame,
+          -SWORD_FRAME_SIZE / 2,
+          -SWORD_FRAME_SIZE + 2,
+          SWORD_FRAME_SIZE,
+          SWORD_FRAME_SIZE
+        );
         ctx.restore();
         return;
       }
     }
 
     ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.translate(Math.round(player.x), Math.round(player.y));
     ctx.rotate(player.leanAngle);
     ctx.scale(player.facing * player.scaleX, player.scaleY);
-    ctx.drawImage(frame, -FRAME_SIZE / 2, -FRAME_SIZE + 2);
+    ctx.drawImage(frame, -FRAME_SIZE / 2, -FRAME_SIZE + 2, FRAME_SIZE, FRAME_SIZE);
     ctx.restore();
 
     // Poised Purple Crystal Sword (when idle/moving) or Crystal Throw Conjure Glow
@@ -1414,9 +1456,17 @@ export class PixelRenderer {
       ctx.fillRect(ex - Math.round(shockW * 0.55), ey - 1, Math.round(shockW * 1.1), 1);
 
       if (sprite) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.translate(ex, ey);
         ctx.scale(er.facing * pop, pop);
-        ctx.drawImage(sprite, -SWORD_FRAME_SIZE / 2, -SWORD_FRAME_SIZE + 4);
+        ctx.drawImage(
+          sprite,
+          -SWORD_FRAME_SIZE / 2,
+          -SWORD_FRAME_SIZE + 4,
+          SWORD_FRAME_SIZE,
+          SWORD_FRAME_SIZE
+        );
       } else {
         ctx.fillStyle = '#c084fc';
         ctx.fillRect(ex - 14, ey - 42, 28, 42);
@@ -1514,10 +1564,18 @@ export class PixelRenderer {
         ctx.fillRect(bx - 2, by - beamSpan, 4, beamSpan * 2);
       }
       if (sprite) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         const pop = cb.scale * (0.9 + Math.sin(progress * Math.PI) * 0.25 + Math.sin(time * 24) * 0.03);
         ctx.translate(bx, by);
         ctx.scale(cb.facing * pop, pop);
-        ctx.drawImage(sprite, -CRYSTAL_VFX_SIZE / 2, -CRYSTAL_VFX_SIZE / 2);
+        ctx.drawImage(
+          sprite,
+          -CRYSTAL_VFX_SIZE / 2,
+          -CRYSTAL_VFX_SIZE / 2,
+          CRYSTAL_VFX_SIZE,
+          CRYSTAL_VFX_SIZE
+        );
       } else {
         ctx.fillStyle = '#e879f9';
         ctx.fillRect(bx - 12, by - 12, 24, 24);
@@ -1538,6 +1596,8 @@ export class PixelRenderer {
       const y = Math.round(pr.y);
       const progress = Math.min(0.999, Math.max(0, 1 - pr.life / Math.max(0.01, pr.maxLife)));
       ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.translate(x, y);
 
       if (pr.fromEnemy) {
@@ -1563,28 +1623,58 @@ export class PixelRenderer {
         ctx.rotate(pr.rotation);
         const s = 0.72;
         ctx.scale(s, s);
-        ctx.drawImage(vfx[4], -CRYSTAL_VFX_SIZE / 2 - 8, -CRYSTAL_VFX_SIZE / 2);
+        ctx.drawImage(
+          vfx[4],
+          -CRYSTAL_VFX_SIZE / 2 - 8,
+          -CRYSTAL_VFX_SIZE / 2,
+          CRYSTAL_VFX_SIZE,
+          CRYSTAL_VFX_SIZE
+        );
       } else if (pr.kind === 'comet' && vfx[19]) {
         const cometSeq = [19, 20, 21, 22, 23];
         const fIdx = cometSeq[Math.min(cometSeq.length - 1, Math.floor(progress * cometSeq.length * 1.4))];
         const sprite = vfx[fIdx] || vfx[22];
         ctx.scale((pr.facing ?? 1) * 0.75, 0.75);
-        ctx.drawImage(sprite, -CRYSTAL_VFX_SIZE / 2, -CRYSTAL_VFX_SIZE / 2);
+        ctx.drawImage(
+          sprite,
+          -CRYSTAL_VFX_SIZE / 2,
+          -CRYSTAL_VFX_SIZE / 2,
+          CRYSTAL_VFX_SIZE,
+          CRYSTAL_VFX_SIZE
+        );
       } else if (pr.kind === 'vortex' && vfx[13]) {
         ctx.rotate(pr.rotation);
         const s = 0.62 + Math.sin(time * 20) * 0.06;
         ctx.scale(s, s);
-        ctx.drawImage(vfx[13], -CRYSTAL_VFX_SIZE / 2, -CRYSTAL_VFX_SIZE / 2);
+        ctx.drawImage(
+          vfx[13],
+          -CRYSTAL_VFX_SIZE / 2,
+          -CRYSTAL_VFX_SIZE / 2,
+          CRYSTAL_VFX_SIZE,
+          CRYSTAL_VFX_SIZE
+        );
       } else if (pr.kind === 'nova' && (vfx[15] || vfx[14])) {
         ctx.rotate(pr.rotation);
         const pulse = 0.85 + Math.sin(time * 24) * 0.09;
         ctx.scale(pulse, pulse);
-        ctx.drawImage(vfx[15] || vfx[14], -CRYSTAL_VFX_SIZE / 2, -CRYSTAL_VFX_SIZE / 2);
+        ctx.drawImage(
+          vfx[15] || vfx[14],
+          -CRYSTAL_VFX_SIZE / 2,
+          -CRYSTAL_VFX_SIZE / 2,
+          CRYSTAL_VFX_SIZE,
+          CRYSTAL_VFX_SIZE
+        );
       } else if ((pr.kind === 'shard' || pr.kind === 'mini') && vfx[19]) {
         ctx.rotate(pr.rotation);
         const s = pr.kind === 'mini' ? 0.36 : 0.5;
         ctx.scale(s, s);
-        ctx.drawImage(vfx[19], -CRYSTAL_VFX_SIZE / 2, -CRYSTAL_VFX_SIZE / 2);
+        ctx.drawImage(
+          vfx[19],
+          -CRYSTAL_VFX_SIZE / 2,
+          -CRYSTAL_VFX_SIZE / 2,
+          CRYSTAL_VFX_SIZE,
+          CRYSTAL_VFX_SIZE
+        );
       } else {
         ctx.rotate(pr.rotation);
         if (pr.kind === 'nova') {
@@ -1636,19 +1726,21 @@ export class PixelRenderer {
   }
 
   private drawCombatTexts(ctx: CanvasRenderingContext2D, combatTexts: CombatText[]): void {
-    ctx.textAlign = 'center';
     for (const ct of combatTexts) {
       const ratio = Math.max(0, ct.life / ct.maxLife);
       ctx.save();
       ctx.globalAlpha = Math.min(1, ratio * 1.5);
       const px = Math.round(ct.x);
       const py = Math.round(ct.y);
-      const size = Math.round(7 * ct.scale);
-      ctx.font = `bold ${size}px "Silkscreen", monospace`;
+      ctx.translate(px, py);
+      ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
+      ctx.textAlign = 'center';
+      const size = Math.round(18 * ct.scale);
+      ctx.font = `bold ${size}px "Plus Jakarta Sans", system-ui, sans-serif`;
       ctx.fillStyle = '#0f081c';
-      ctx.fillText(ct.text, px + 1, py + 1);
+      ctx.fillText(ct.text, 2, 2);
       ctx.fillStyle = ct.color;
-      ctx.fillText(ct.text, px, py);
+      ctx.fillText(ct.text, 0, 0);
       ctx.restore();
     }
   }
@@ -1688,5 +1780,321 @@ export class PixelRenderer {
       }
       ctx.restore();
     }
+  }
+
+  private drawStoryHubArchitecture(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    storyCtx: StoryRenderContext
+  ): void {
+    // 0. Grand Sanctuary Vaulted Clerestory Piers, Arched Windows & Background Columns
+    // Background fluted columns separating sanctuary bays (behind interactables)
+    const pillarXs = [118, 218, 392, 558, 770, 846];
+    for (const px of pillarXs) {
+      ctx.fillStyle = '#140c29';
+      ctx.fillRect(px, 168, 16, 136);
+      ctx.fillStyle = '#1f133d';
+      ctx.fillRect(px + 2, 170, 12, 132);
+      ctx.fillStyle = '#2d1c54';
+      ctx.fillRect(px + 4, 172, 3, 128);
+      // Carved stone plinth & capital collar
+      ctx.fillStyle = '#3c2670';
+      ctx.fillRect(px - 2, 294, 20, 10);
+      ctx.fillRect(px - 2, 172, 20, 6);
+      ctx.fillStyle = '#6b3fa0';
+      ctx.fillRect(px - 2, 172, 20, 2);
+    }
+
+    // Solid clerestory stone piers & roof overhang matching HUB_SKYLIGHT_PIERS
+    for (const pier of HUB_SKYLIGHT_PIERS) {
+      const pw = pier.x1 - pier.x0;
+      const ph = pier.y1 - pier.y0;
+      ctx.fillStyle = '#110a24';
+      ctx.fillRect(pier.x0, pier.y0, pw, ph);
+      ctx.fillStyle = '#1e123b';
+      ctx.fillRect(pier.x0 + 3, pier.y0 + 120, Math.max(0, pw - 6), 52);
+      // Lower carved cornice sill
+      ctx.fillStyle = '#3b256b';
+      ctx.fillRect(pier.x0, pier.y1 - 6, pw, 6);
+      ctx.fillStyle = '#7e56c2';
+      ctx.fillRect(pier.x0, pier.y1 - 2, pw, 2);
+    }
+
+    // Arched gothic mullions & diamond tracery inside the 5 open skylight bays
+    for (const win of HUB_SKYLIGHT_OPENINGS) {
+      const mid = Math.round((win.x0 + win.x1) / 2);
+      // Side jamb trim
+      ctx.fillStyle = '#3b256b';
+      ctx.fillRect(win.x0, 132, 3, 44);
+      ctx.fillRect(win.x1 - 3, 132, 3, 44);
+      // Pointed arch top header spanning above camera edge
+      ctx.fillStyle = '#110a24';
+      ctx.fillRect(win.x0, 0, win.x1 - win.x0, 146);
+      ctx.fillStyle = '#2c1b52';
+      ctx.fillRect(win.x0, 144, win.x1 - win.x0, 5);
+      // Central slender stone mullion + VISTARA diamond crest
+      ctx.fillStyle = '#2d1c54';
+      ctx.fillRect(mid - 1, 149, 2, 27);
+      ctx.fillStyle = '#845cbc';
+      ctx.fillRect(mid - 3, 160, 6, 4);
+      ctx.fillStyle = '#c9a84c';
+      ctx.fillRect(mid - 1, 161, 2, 2);
+
+      // Subtle floating dust motes catching the diagonal moonbeam
+      for (let d = 0; d < 5; d++) {
+        const t = (time * 0.14 + d * 0.21 + win.x0 * 0.01) % 1;
+        const baseDx = win.x0 + 12 + ((d * 19 + win.x0) % (win.x1 - win.x0 - 20));
+        const mx = baseDx - t * 34 + Math.sin(time * 1.8 + d) * 3;
+        const my = 180 + t * 112;
+        if (my < 300) {
+          ctx.fillStyle = d % 2 === 0 ? 'rgba(226, 224, 255, 0.42)' : 'rgba(253, 230, 138, 0.34)';
+          ctx.fillRect(Math.round(mx), Math.round(my), 1.5, 1.5);
+        }
+      }
+    }
+
+    // 1. Resting Anchor Pedestal Shrine Accent
+    const ax = Math.round(storyCtx.restingAnchorX);
+    const ay = Math.round(storyCtx.restingAnchorY);
+    ctx.fillStyle = '#2d1b69';
+    ctx.fillRect(ax - 16, ay - 6, 32, 6);
+    ctx.fillStyle = storyCtx.anchorActivated ? '#c9a84c' : '#845cbc';
+    ctx.fillRect(ax - 14, ay - 7, 28, 2);
+
+    // 2. Timo's Cartography Map Table & Floating Scroll
+    if (storyCtx.npcs[0]) {
+      const tx = Math.round(storyCtx.npcs[0].x + 22);
+      const ty = Math.round(storyCtx.npcs[0].y);
+      // Table legs & wooden slab
+      ctx.fillStyle = '#261742';
+      ctx.fillRect(tx - 14, ty - 14, 28, 4);
+      ctx.fillRect(tx - 11, ty - 10, 3, 10);
+      ctx.fillRect(tx + 8, ty - 10, 3, 10);
+      // Unrolled parchment map + small amber desk lantern
+      ctx.fillStyle = '#ede6f8';
+      ctx.fillRect(tx - 10, ty - 16, 15, 3);
+      ctx.fillStyle = '#c9a84c';
+      ctx.fillRect(tx - 7, ty - 16, 4, 1);
+      ctx.fillStyle = '#4a2c8a';
+      ctx.fillRect(tx + 7, ty - 20, 5, 6);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(tx + 8, ty - 18, 3, 3);
+    }
+
+    // 3. Memory Wall Monument (5 Region Seals)
+    const mx = Math.round(storyCtx.memoryWallX);
+    const my = Math.round(storyCtx.memoryWallY);
+    // Outer stone frame
+    ctx.fillStyle = '#140c29';
+    ctx.fillRect(mx - 34, my - 86, 68, 86);
+    ctx.fillStyle = '#2d1b69';
+    ctx.fillRect(mx - 32, my - 84, 64, 82);
+    ctx.fillStyle = '#1b1138';
+    ctx.fillRect(mx - 26, my - 76, 52, 68);
+    // Gold pediment trim
+    ctx.fillStyle = storyCtx.memoryWallChecked ? '#c9a84c' : '#6b3fa0';
+    ctx.fillRect(mx - 36, my - 88, 72, 3);
+    ctx.fillRect(mx - 26, my - 76, 52, 2);
+
+    // 5 Region Seal Runes arranged in VISTARA arc
+    const sealOffsets = [
+      { dx: -18, dy: -60, active: false },
+      { dx: -9, dy: -48, active: false },
+      { dx: 0, dy: -36, active: true }, // Watcher's Spire active emergency beacon
+      { dx: 9, dy: -48, active: false },
+      { dx: 18, dy: -60, active: false },
+    ];
+    sealOffsets.forEach((s, idx) => {
+      const rx = mx + s.dx;
+      const ry = my + s.dy;
+      ctx.fillStyle = '#0f0a1e';
+      ctx.fillRect(rx - 4, ry - 4, 8, 8);
+      if (s.active) {
+        const blink = Math.sin(time * 5.5) > -0.2;
+        ctx.fillStyle = storyCtx.memoryWallChecked
+          ? '#c9a84c'
+          : blink
+            ? '#fbbf24'
+            : '#845cbc';
+        ctx.fillRect(rx - 2, ry - 2, 4, 4);
+      } else {
+        const pulse = storyCtx.memoryWallChecked && Math.sin(time * 2 + idx) > 0.3;
+        ctx.fillStyle = pulse ? '#b99ae1' : '#4a2c8a';
+        ctx.fillRect(rx - 2, ry - 2, 4, 4);
+      }
+    });
+    // Etched inscription lines
+    ctx.fillStyle = storyCtx.memoryWallChecked ? '#b99ae1' : '#6b3fa0';
+    ctx.fillRect(mx - 18, my - 22, 36, 2);
+    ctx.fillRect(mx - 14, my - 17, 28, 2);
+
+    // 4. Northern Gate (Five Gate Walk -> The Watcher's Spire)
+    const gx = Math.round(storyCtx.northGateX);
+    const gy = Math.round(storyCtx.northGateY);
+    const ready = storyCtx.prologReadyForGate;
+
+    // Twin guardian stone pillars
+    ctx.fillStyle = '#1b1138';
+    ctx.fillRect(gx - 28, gy - 84, 12, 84);
+    ctx.fillRect(gx + 16, gy - 84, 12, 84);
+    ctx.fillStyle = '#4a2c8a';
+    ctx.fillRect(gx - 26, gy - 82, 8, 80);
+    ctx.fillRect(gx + 18, gy - 82, 8, 80);
+
+    // V-Form Lintel Crown
+    ctx.fillStyle = '#2d1b69';
+    ctx.fillRect(gx - 32, gy - 90, 64, 8);
+    ctx.fillStyle = ready ? '#c9a84c' : '#845cbc';
+    ctx.fillRect(gx - 32, gy - 90, 64, 2);
+
+    // Portal inner field (flickers amber/violet until Prolog complete, then luminous lavender-gold)
+    const flicker = ready ? 1 : Math.sin(time * 9) > 0 ? 0.72 : 0.34;
+    ctx.save();
+    ctx.globalAlpha = flicker;
+    ctx.fillStyle = ready ? '#6b3fa0' : '#4a2c8a';
+    ctx.fillRect(gx - 14, gy - 76, 28, 76);
+    ctx.fillStyle = ready ? '#b99ae1' : '#c9a84c';
+    ctx.fillRect(gx - 8, gy - 68, 16, 68);
+    ctx.fillStyle = ready ? '#ede6f8' : '#fde68a';
+    ctx.fillRect(gx - 2, gy - 58, 4, 58);
+    ctx.restore();
+
+    // Emergency signal crystal above Gate
+    const beaconBlink = ready || Math.sin(time * 10) > 0;
+    ctx.fillStyle = beaconBlink ? (ready ? '#ede6f8' : '#fbbf24') : '#4a2c8a';
+    ctx.fillRect(gx - 3, gy - 98, 6, 6);
+  }
+
+  private drawStoryNpcs(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    player: PlayerState,
+    storyCtx: StoryRenderContext
+  ): void {
+    for (const npc of storyCtx.npcs) {
+      const nx = Math.round(npc.x);
+      const ny = Math.round(npc.y);
+      const facing = player.x < npc.x ? -1 : 1;
+      const hover = Math.round(Math.sin(time * 3.4 + npc.bobPhase) * 1.5);
+
+      // Soft contact shadow
+      ctx.fillStyle = 'rgba(15, 10, 30, 0.55)';
+      ctx.fillRect(nx - 6, ny - 1, 12, 2);
+
+      // Cloak & tiny owl body
+      const by = ny - 2 + hover;
+      ctx.fillStyle = '#2d1b69';
+      ctx.fillRect(nx - 6, by - 14, 12, 13);
+      ctx.fillStyle = '#6b3fa0';
+      ctx.fillRect(nx - 5, by - 13, 10, 10);
+      // Scarf accent
+      ctx.fillStyle = '#c9a84c';
+      ctx.fillRect(nx - 5, by - 11, 10, 2);
+      // Owl ear tufts & head
+      ctx.fillStyle = '#ede6f8';
+      ctx.fillRect(nx - 5, by - 21, 10, 8);
+      ctx.fillStyle = '#b99ae1';
+      ctx.fillRect(nx - 6, by - 23, 3, 3);
+      ctx.fillRect(nx + 3, by - 23, 3, 3);
+      // Oversized round archival glasses!
+      ctx.fillStyle = '#0f0a1e';
+      ctx.fillRect(nx - 5 + facing, by - 19, 4, 4);
+      ctx.fillRect(nx + 1 + facing, by - 19, 4, 4);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(nx - 4 + facing, by - 18, 2, 2);
+      ctx.fillRect(nx + 2 + facing, by - 18, 2, 2);
+      // Little beak
+      ctx.fillStyle = '#c9a84c';
+      ctx.fillRect(nx + facing - 1, by - 16, 2, 2);
+
+      // Floating mini map scroll beside Timo
+      const scrollY = by - 13 + Math.round(Math.cos(time * 4.2) * 1.5);
+      ctx.fillStyle = '#ede6f8';
+      ctx.fillRect(nx + facing * 8 - 2, scrollY, 5, 6);
+      ctx.fillStyle = '#c9a84c';
+      ctx.fillRect(nx + facing * 8 - 2, scrollY, 5, 1);
+
+      // Crisp HD name tag above Timo
+      ctx.save();
+      ctx.translate(nx, by - 26);
+      ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 15px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#0f0a1e';
+      ctx.fillText('TIMO', 1, 1);
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText('TIMO', 0, 0);
+      ctx.restore();
+    }
+  }
+
+  private drawTrainingTargets(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    storyCtx: StoryRenderContext
+  ): void {
+    for (const target of storyCtx.trainingTargets) {
+      const tx = Math.round(target.x);
+      const ty = Math.round(target.y + Math.sin(time * 2.8 + target.pulseOffset) * 2.5);
+
+      // Orbiting focus bracket
+      ctx.strokeStyle = target.hit ? '#c9a84c' : 'rgba(185, 154, 225, 0.72)';
+      ctx.lineWidth = 1;
+      const box = target.hit ? 10 : 8 + Math.round(Math.sin(time * 5 + target.pulseOffset));
+      ctx.strokeRect(tx - box, ty - box, box * 2, box * 2);
+
+      // Crystal diamond core
+      ctx.fillStyle = target.hit ? '#ede6f8' : '#6b3fa0';
+      ctx.fillRect(tx - 5, ty - 5, 10, 10);
+      ctx.fillStyle = target.hit ? '#c9a84c' : '#b99ae1';
+      ctx.fillRect(tx - 3, ty - 7, 6, 14);
+      ctx.fillRect(tx - 7, ty - 3, 14, 6);
+      ctx.fillStyle = target.hit ? '#ffffff' : '#ede6f8';
+      ctx.fillRect(tx - 2, ty - 2, 4, 4);
+
+      // Crisp HD label above target
+      ctx.save();
+      ctx.translate(tx, ty - 14);
+      ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 14px "Plus Jakarta Sans", system-ui, sans-serif';
+      const label = target.hit ? 'KENA!' : target.label.toUpperCase();
+      ctx.fillStyle = '#0f0a1e';
+      ctx.fillText(label, 1, 1);
+      ctx.fillStyle = target.hit ? '#fde68a' : '#e9d5ff';
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  private drawInteractPrompt(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    storyCtx: StoryRenderContext
+  ): void {
+    const prompt = storyCtx.nearbyPrompt;
+    if (!prompt) return;
+
+    const px = Math.round(prompt.x);
+    const py = Math.round(prompt.y + Math.sin(time * 5.2) * 2);
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 16px "Plus Jakarta Sans", system-ui, sans-serif';
+    const text = `[${prompt.keyHint}] ${prompt.label}`;
+    const width = Math.max(140, Math.round(ctx.measureText(text).width + 28));
+    const h = 34;
+
+    ctx.fillStyle = 'rgba(15, 10, 30, 0.94)';
+    ctx.fillRect(-Math.floor(width / 2), -h, width, h);
+    ctx.strokeStyle = '#c9a84c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-Math.floor(width / 2) + 1, -h + 1, width - 2, h - 2);
+
+    ctx.fillStyle = '#f5f0fc';
+    ctx.fillText(text, 0, -11);
+    ctx.restore();
   }
 }
