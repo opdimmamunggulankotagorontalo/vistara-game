@@ -1,5 +1,6 @@
 import { VIEW_HEIGHT, VIEW_WIDTH } from './level';
 import { SanctuaryLevel } from './level';
+import { rayBoxDistance, traceScanBeamFan, TracedScanBeam } from './scanBeam';
 import { StoryRenderContext } from './storyTypes';
 import {
   BiomeId,
@@ -29,7 +30,7 @@ interface Box {
   y1: number;
 }
 
-const BASE_RAY_COUNT = 36;
+const BASE_RAY_COUNT = 24;
 const LIGHTMAP_SCALE = 1;
 const BASE_ANGLES: number[] = Array.from(
   { length: BASE_RAY_COUNT },
@@ -53,31 +54,6 @@ export const HUB_SKYLIGHT_OPENINGS: ReadonlyArray<{ x0: number; x1: number }> = 
   { x0: 690, x1: 764 },
   { x0: 860, x1: 932 },
 ];
-
-function rayBoxDistance(
-  ox: number,
-  oy: number,
-  dx: number,
-  dy: number,
-  maxDist: number,
-  box: Box
-): number {
-  const invDx = dx === 0 ? 1e9 : 1 / dx;
-  const invDy = dy === 0 ? 1e9 : 1 / dy;
-
-  const t1 = (box.x0 - ox) * invDx;
-  const t2 = (box.x1 - ox) * invDx;
-  const t3 = (box.y0 - oy) * invDy;
-  const t4 = (box.y1 - oy) * invDy;
-
-  const tmin = Math.max(Math.min(t1, t2), Math.min(t3, t4));
-  const tmax = Math.min(Math.max(t1, t2), Math.max(t3, t4));
-
-  if (tmax < 0 || tmin > tmax || tmin > maxDist) {
-    return maxDist;
-  }
-  return tmin < 0 ? 0 : tmin;
-}
 
 const BIOME_AMBIENT: Record<BiomeId, string> = {
   courtyard: '#5c4c91',
@@ -115,6 +91,8 @@ interface TracedRay {
 export class RayTracedLighting {
   private lightCanvas: HTMLCanvasElement;
   private lctx: CanvasRenderingContext2D;
+  private bloomCanvas: HTMLCanvasElement;
+  private bctx: CanvasRenderingContext2D;
   private angleBuffer: number[] = [];
 
   constructor() {
@@ -122,6 +100,11 @@ export class RayTracedLighting {
     this.lightCanvas.width = VIEW_WIDTH * LIGHTMAP_SCALE;
     this.lightCanvas.height = VIEW_HEIGHT * LIGHTMAP_SCALE;
     this.lctx = this.lightCanvas.getContext('2d')!;
+
+    this.bloomCanvas = document.createElement('canvas');
+    this.bloomCanvas.width = VIEW_WIDTH;
+    this.bloomCanvas.height = VIEW_HEIGHT;
+    this.bctx = this.bloomCanvas.getContext('2d')!;
   }
 
   public renderLighting(
@@ -156,20 +139,28 @@ export class RayTracedLighting {
 
     lctx.globalCompositeOperation = 'source-over';
     const isStory = Boolean(storyCtx?.active);
-    const baseAmbient = isStory
+    const isHub = Boolean(storyCtx?.active && storyCtx.location === 'HUB_01');
+    const isSpireRoom = Boolean(storyCtx?.active && storyCtx.location !== 'HUB_01');
+    const baseAmbient = isHub
       ? '#43346e'
-      : lerpHex(weatherColor(weatherTrans.from), weatherColor(weatherTrans.to), wt);
+      : isSpireRoom
+        ? storyCtx?.location === 'W1_R03'
+          ? '#463770'
+          : '#332859'
+        : lerpHex(weatherColor(weatherTrans.from), weatherColor(weatherTrans.to), wt);
     lctx.fillStyle = baseAmbient;
     lctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
     // 2. Collect visible solid light-blocking geometry in screen space
     const blockers: Box[] = [];
     for (const p of level.platforms) {
-      // In Story Mode HUB_01, elevated bridges & terraces cast dramatic ray-traced shadows too!
+      // In Story Mode, elevated bridges & terraces cast crisp ray-traced shadows;
+      // in Spire rooms only solid non-oneWay blocks (pillars, arches, walls) block Scan Beams.
       if (!isStory && p.oneWay) continue;
+      if (isSpireRoom && p.oneWay) continue;
       if (isStory && p.kind === 'bounce') continue;
       if (p.crumbleState === 'broken') continue;
-      if (p.x + p.w < camX - 180 || p.x > camX + VIEW_WIDTH + 180) continue;
+      if (p.x + p.w < camX - 240 || p.x > camX + VIEW_WIDTH + 240) continue;
       blockers.push({
         x0: p.x - camX,
         y0: p.y - camY,
@@ -178,7 +169,19 @@ export class RayTracedLighting {
       });
     }
 
-    if (storyCtx?.active) {
+    if (isSpireRoom && storyCtx) {
+      for (const sh of storyCtx.shutters) {
+        if (sh.opened) continue;
+        blockers.push({
+          x0: sh.x - camX,
+          y0: sh.y - camY,
+          x1: sh.x + sh.w - camX,
+          y1: sh.y + sh.h - camY,
+        });
+      }
+    }
+
+    if (isHub && storyCtx) {
       // Clerestory ceiling piers separating the 5 skylight openings
       for (const pier of HUB_SKYLIGHT_PIERS) {
         blockers.push({
@@ -219,10 +222,32 @@ export class RayTracedLighting {
     }
 
     // 3. Directional Ray-Traced Moonlight Shafts (traced once, used in both lightmap & volumetric pass)
-    const moonRays = isStory
+    const moonRays = isHub
       ? this.traceStorySkylightShafts(blockers, camX, camY)
-      : this.traceEndlessMoonlightShafts(blockers, camX, camY);
-    this.drawMoonlightShaftsToLightmap(lctx, moonRays, isStory);
+      : isSpireRoom
+        ? []
+        : this.traceEndlessMoonlightShafts(blockers, camX, camY);
+    this.drawMoonlightShaftsToLightmap(lctx, moonRays, isHub);
+
+    // 3b. Trace Spire Scan Beams with real shadow occlusion behind cover pillars
+    const tracedBeams: TracedScanBeam[] = [];
+    if (isSpireRoom && storyCtx) {
+      for (const beam of storyCtx.scanBeams) {
+        if (beam.originX < camX - beam.range - 40 || beam.originX > camX + VIEW_WIDTH + beam.range + 40) {
+          continue;
+        }
+        const screenBeam = {
+          ...beam,
+          originX: beam.originX - camX,
+          originY: beam.originY - camY,
+        };
+        const traced = traceScanBeamFan(screenBeam, time, blockers, 28);
+        if (traced.active && traced.points.length >= 2) {
+          tracedBeams.push(traced);
+        }
+      }
+      this.drawScanBeamsToLightmap(lctx, tracedBeams, storyCtx.lockdownTimer > 0);
+    }
 
     // 4. Gather dynamic point lights in screen space
     const lights: LightSource[] = [];
@@ -351,8 +376,8 @@ export class RayTracedLighting {
       });
     }
 
-    // Story Mode HUB_01 Ray-Traced Sanctuary Lights (focused radii so shadows remain sharp & vivid)
-    if (storyCtx?.active) {
+    // Story Mode HUB_01 & Spire Room Ray-Traced Lights
+    if (isHub && storyCtx) {
       const anchorFlicker = 1 + Math.sin(time * 8.5) * 0.03 + Math.cos(time * 13) * 0.015;
       // Resting Anchor warm amber-violet shrine firelight
       lights.push({
@@ -455,6 +480,105 @@ export class RayTracedLighting {
           : 'rgba(245, 180, 66, 0.22)',
         castShadows: true,
       });
+    } else if (isSpireRoom && storyCtx) {
+      // Pip NPC subtle violet-lilac beacon in W1_R01
+      for (const npc of storyCtx.npcs) {
+        const nx = npc.x - camX;
+        const ny = npc.y - 14 - camY;
+        if (nx < -100 || nx > VIEW_WIDTH + 100) continue;
+        lights.push({
+          x: nx,
+          y: ny,
+          radius: npc.damaged ? 58 : 88,
+          innerColor: npc.damaged ? 'rgba(185, 154, 225, 0.78)' : 'rgba(232, 220, 255, 0.94)',
+          midColor: 'rgba(132, 92, 188, 0.36)',
+          glowColor: 'rgba(185, 154, 225, 0.18)',
+          castShadows: true,
+        });
+      }
+
+      // Healed Pip Companion hovering beside TARA
+      if (storyCtx.pipCompanion.active) {
+        lights.push({
+          x: storyCtx.pipCompanion.x - camX,
+          y: storyCtx.pipCompanion.y - camY,
+          radius: 62,
+          innerColor: 'rgba(237, 230, 248, 0.88)',
+          midColor: 'rgba(185, 154, 225, 0.34)',
+          glowColor: 'rgba(201, 168, 76, 0.14)',
+          castShadows: false,
+        });
+      }
+
+      // Spire interactable focal glows (Lens Shard, Map Fragment, Echo Shrines, Switches, Portals, Guardhouse Anchor)
+      for (const item of storyCtx.interactables) {
+        const ix = item.x - camX;
+        const iy = item.y - 18 - camY;
+        if (ix < -120 || ix > VIEW_WIDTH + 120) continue;
+        if (item.kind === 'pip_lens_shard') {
+          lights.push({
+            x: ix,
+            y: iy,
+            radius: 78,
+            innerColor: 'rgba(254, 240, 138, 0.95)',
+            midColor: 'rgba(185, 154, 225, 0.45)',
+            glowColor: 'rgba(201, 168, 76, 0.24)',
+            castShadows: false,
+          });
+        } else if (item.kind === 'map_fragment' || item.kind === 'facet_cache') {
+          lights.push({
+            x: ix,
+            y: iy,
+            radius: 52,
+            innerColor: 'rgba(254, 243, 199, 0.88)',
+            midColor: 'rgba(201, 168, 76, 0.34)',
+            glowColor: 'rgba(230, 200, 117, 0.16)',
+            castShadows: false,
+          });
+        } else if (item.kind === 'echo_shrine') {
+          lights.push({
+            x: ix,
+            y: iy,
+            radius: 66,
+            innerColor: 'rgba(237, 230, 248, 0.86)',
+            midColor: 'rgba(132, 92, 188, 0.36)',
+            glowColor: 'rgba(185, 154, 225, 0.18)',
+            castShadows: false,
+          });
+        } else if (item.kind === 'switch_plate') {
+          const flipped = item.switchId ? storyCtx.flippedSwitches.includes(item.switchId) : false;
+          lights.push({
+            x: ix,
+            y: iy + 10,
+            radius: 48,
+            innerColor: flipped ? 'rgba(254, 243, 199, 0.88)' : 'rgba(240, 171, 252, 0.82)',
+            midColor: flipped ? 'rgba(201, 168, 76, 0.32)' : 'rgba(147, 51, 234, 0.3)',
+            glowColor: 'rgba(201, 168, 76, 0.16)',
+            castShadows: false,
+          });
+        } else if (item.kind === 'resting_anchor') {
+          const act = storyCtx.anchorActivated;
+          lights.push({
+            x: ix,
+            y: iy,
+            radius: act ? 128 : 88,
+            innerColor: act ? 'rgba(255, 234, 178, 0.96)' : 'rgba(214, 184, 255, 0.86)',
+            midColor: act ? 'rgba(218, 148, 72, 0.44)' : 'rgba(132, 92, 188, 0.34)',
+            glowColor: act ? 'rgba(232, 178, 92, 0.22)' : 'rgba(167, 139, 250, 0.14)',
+            castShadows: true,
+          });
+        } else if (item.kind === 'door_portal' || item.kind === 'w1_r04_gate') {
+          lights.push({
+            x: ix,
+            y: iy - 12,
+            radius: 86,
+            innerColor: 'rgba(220, 210, 255, 0.86)',
+            midColor: 'rgba(107, 63, 160, 0.38)',
+            glowColor: 'rgba(185, 154, 225, 0.18)',
+            castShadows: false,
+          });
+        }
+      }
     }
 
     // Active Purple Crystal Sword Slash Arcs
@@ -595,34 +719,117 @@ export class RayTracedLighting {
       }
     }
 
-    // 6. Multiply lightmap onto rendered world with smooth gradient falloff
+    // 6. Multiply lightmap onto rendered world with fast bilinear falloff
     mainCtx.save();
     mainCtx.imageSmoothingEnabled = true;
-    mainCtx.imageSmoothingQuality = 'high';
+    mainCtx.imageSmoothingQuality = 'low';
     mainCtx.globalCompositeOperation = 'multiply';
     mainCtx.drawImage(this.lightCanvas, 0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
-    // 7. Additive volumetric moonbeam pass + surface bounce + subtle point bloom
-    mainCtx.globalCompositeOperation = 'lighter';
-    this.drawVolumetricMoonbeams(mainCtx, moonRays, isStory);
+    // 7. Batch volumetric moonbeams, scan beams & point bloom at 480x270 then blit once
+    const bctx = this.bctx;
+    bctx.globalCompositeOperation = 'source-over';
+    bctx.clearRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+    bctx.globalCompositeOperation = 'lighter';
+    this.drawVolumetricMoonbeams(bctx, moonRays, isHub);
+    if (tracedBeams.length > 0 && storyCtx) {
+      this.drawVolumetricScanBeams(bctx, tracedBeams, storyCtx.lockdownTimer > 0, storyCtx.stealthExposure);
+    }
 
     for (const light of lights) {
-      const grad = mainCtx.createRadialGradient(
-        light.x,
-        light.y,
-        1,
-        light.x,
-        light.y,
-        light.radius * 0.55
-      );
+      const r = light.radius * 0.55;
+      const grad = bctx.createRadialGradient(light.x, light.y, 1, light.x, light.y, r);
       grad.addColorStop(0, light.glowColor);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
+      bctx.fillStyle = grad;
+      bctx.beginPath();
+      bctx.arc(light.x, light.y, r, 0, Math.PI * 2);
+      bctx.fill();
+    }
+
+    mainCtx.globalCompositeOperation = 'lighter';
+    mainCtx.drawImage(this.bloomCanvas, 0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+    mainCtx.restore();
+  }
+
+  private drawScanBeamsToLightmap(
+    lctx: CanvasRenderingContext2D,
+    beams: TracedScanBeam[],
+    lockdown: boolean
+  ): void {
+    lctx.save();
+    lctx.globalCompositeOperation = 'lighter';
+    for (const beam of beams) {
+      const mid = beam.points[Math.floor(beam.points.length / 2)];
+      const grad = lctx.createLinearGradient(beam.originX, beam.originY, mid.x, mid.y);
+      if (lockdown) {
+        grad.addColorStop(0, 'rgba(254, 190, 180, 0.85)');
+        grad.addColorStop(0.7, 'rgba(244, 63, 94, 0.55)');
+        grad.addColorStop(1, 'rgba(225, 29, 72, 0.35)');
+      } else {
+        grad.addColorStop(0, 'rgba(255, 236, 172, 0.82)');
+        grad.addColorStop(0.65, 'rgba(230, 200, 117, 0.52)');
+        grad.addColorStop(1, 'rgba(201, 168, 76, 0.28)');
+      }
+      lctx.fillStyle = grad;
+      lctx.beginPath();
+      lctx.moveTo(beam.originX, beam.originY);
+      for (let i = 0; i < beam.points.length; i++) {
+        lctx.lineTo(beam.points[i].x, beam.points[i].y);
+      }
+      lctx.closePath();
+      lctx.fill();
+    }
+    lctx.restore();
+  }
+
+  private drawVolumetricScanBeams(
+    mainCtx: CanvasRenderingContext2D,
+    beams: TracedScanBeam[],
+    lockdown: boolean,
+    exposure: number
+  ): void {
+    const alertShift = lockdown ? 1 : Math.min(1, exposure * 0.8);
+    for (const beam of beams) {
+      const mid = beam.points[Math.floor(beam.points.length / 2)];
+      const grad = mainCtx.createLinearGradient(beam.originX, beam.originY, mid.x, mid.y);
+      if (lockdown) {
+        grad.addColorStop(0, 'rgba(254, 205, 211, 0.36)');
+        grad.addColorStop(0.6, 'rgba(244, 63, 94, 0.22)');
+        grad.addColorStop(1, 'rgba(225, 29, 72, 0.10)');
+      } else if (alertShift > 0.25) {
+        grad.addColorStop(0, 'rgba(254, 226, 170, 0.34)');
+        grad.addColorStop(0.6, 'rgba(245, 158, 11, 0.2)');
+        grad.addColorStop(1, 'rgba(230, 200, 117, 0.08)');
+      } else {
+        grad.addColorStop(0, 'rgba(254, 243, 199, 0.28)');
+        grad.addColorStop(0.6, 'rgba(230, 200, 117, 0.16)');
+        grad.addColorStop(1, 'rgba(201, 168, 76, 0.06)');
+      }
+
       mainCtx.fillStyle = grad;
       mainCtx.beginPath();
-      mainCtx.arc(light.x, light.y, light.radius * 0.55, 0, Math.PI * 2);
+      mainCtx.moveTo(beam.originX, beam.originY);
+      for (let i = 0; i < beam.points.length; i++) {
+        mainCtx.lineTo(beam.points[i].x, beam.points[i].y);
+      }
+      mainCtx.closePath();
       mainCtx.fill();
+
+      // Crisp edge outline rays for clear stealth sight-line readability
+      const first = beam.points[0];
+      const last = beam.points[beam.points.length - 1];
+      mainCtx.strokeStyle = lockdown
+        ? 'rgba(251, 113, 133, 0.55)'
+        : 'rgba(230, 200, 117, 0.38)';
+      mainCtx.lineWidth = 1;
+      mainCtx.beginPath();
+      mainCtx.moveTo(beam.originX, beam.originY);
+      mainCtx.lineTo(first.x, first.y);
+      mainCtx.moveTo(beam.originX, beam.originY);
+      mainCtx.lineTo(last.x, last.y);
+      mainCtx.stroke();
     }
-    mainCtx.restore();
   }
 
   private traceStorySkylightShafts(
@@ -873,7 +1080,12 @@ export class RayTracedLighting {
 
     angles.sort((a, b) => a - b);
 
-    lctx.save();
+    const grad = lctx.createRadialGradient(lx, ly, 1, lx, ly, radius);
+    grad.addColorStop(0, light.innerColor);
+    grad.addColorStop(0.54, light.midColor);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    lctx.fillStyle = grad;
+
     lctx.beginPath();
     for (let i = 0; i < angles.length; i++) {
       const ang = angles[i];
@@ -893,15 +1105,6 @@ export class RayTracedLighting {
       }
     }
     lctx.closePath();
-    lctx.clip();
-
-    const grad = lctx.createRadialGradient(lx, ly, 1, lx, ly, radius);
-    grad.addColorStop(0, light.innerColor);
-    grad.addColorStop(0.54, light.midColor);
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    lctx.fillStyle = grad;
-    lctx.fillRect(lx - radius, ly - radius, radius * 2, radius * 2);
-
-    lctx.restore();
+    lctx.fill();
   }
 }

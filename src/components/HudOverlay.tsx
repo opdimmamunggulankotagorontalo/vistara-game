@@ -208,12 +208,58 @@ export function HudOverlay({
             )}
           </div>
 
-          {/* Compact Story Mode Prolog Tracker (Top-Left Corner only, never blocking playfield) */}
+          {/* Compact Story Mode Mission Tracker & Spire Stealth Meter (Top-Left Corner only) */}
           {isStory && hud.story && !dialogActive && (
-            <div className="mt-1 bg-[#0F0A1E]/88 border border-[#4A2C8A] px-2.5 py-2 max-w-[285px]">
-              <div className="text-[10px] font-pixel text-[#C9A84C] tracking-wide mb-1">
-                MISI AWAL · AULA CAHAYA
+            <div className="mt-1 bg-[#0F0A1E]/88 border border-[#4A2C8A] px-2.5 py-2 max-w-[295px]">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="text-[10px] font-pixel text-[#C9A84C] tracking-wide">
+                  {hud.story.location === 'HUB_01'
+                    ? 'MISI AWAL · AULA CAHAYA'
+                    : 'BAB 1 · MENARA PENJAGA'}
+                </span>
+                {hud.story.pipCompanionActive && (
+                  <span className="font-pixel text-[9px] text-[#fde68a] bg-[#2D1B69] border border-[#845CBC] px-1.5 py-0.5">
+                    Pip Aktif
+                  </span>
+                )}
               </div>
+
+              {(hud.story.hasScanBeamsInRoom || hud.story.lockdownRemaining > 0) && (
+                <div className="mb-1.5 flex items-center gap-2">
+                  <span
+                    className={`font-pixel text-[9px] shrink-0 ${
+                      hud.story.lockdownRemaining > 0
+                        ? 'text-[#fb7185] animate-pulse'
+                        : hud.story.stealthExposure > 0.15
+                          ? 'text-[#fde68a]'
+                          : 'text-[#B99AE1]'
+                    }`}
+                  >
+                    {hud.story.lockdownRemaining > 0
+                      ? `LOCKDOWN ${hud.story.lockdownRemaining.toFixed(1)}d`
+                      : 'Sorot Pengintai'}
+                  </span>
+                  <div className="flex-1 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
+                    <div
+                      className="h-full transition-transform duration-75 origin-left"
+                      style={{
+                        backgroundColor:
+                          hud.story.lockdownRemaining > 0
+                            ? '#f43f5e'
+                            : hud.story.stealthExposure > 0.55
+                              ? '#fb7185'
+                              : '#fbbf24',
+                        transform: `scaleX(${
+                          hud.story.lockdownRemaining > 0
+                            ? Math.min(1, hud.story.lockdownRemaining / 5.5)
+                            : Math.max(0.04, hud.story.stealthExposure)
+                        })`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
               <p className="text-[11px] text-[#EDE6F8] leading-snug mb-1.5">
                 {hud.story.activeObjective}
               </p>
@@ -249,7 +295,7 @@ export function HudOverlay({
         <div className="flex items-center gap-2.5 pointer-events-auto">
           {isStory && hud.story ? (
             <div className="hidden md:flex items-center gap-2.5 text-xs text-[#EDE6F8] mr-1">
-              <span className="text-[#C9A84C] font-medium">Aula Cahaya</span>
+              <span className="text-[#C9A84C] font-medium">{hud.story.locationName}</span>
               <span className="text-[#4A2C8A]" aria-hidden="true">
                 ·
               </span>

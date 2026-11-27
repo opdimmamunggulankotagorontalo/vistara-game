@@ -25,7 +25,8 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
               DINDING SEJARAH
             </h2>
             <p className="text-[11px] text-[#B99AE1]">
-              Peta 5 Wilayah VISTARA &amp; Catatan Perjalanan · {progress.facetShards} Keping Cahaya
+              Peta 5 Wilayah VISTARA &amp; Catatan · {progress.facetShards} Keping Cahaya ·{' '}
+              {progress.mapFragmentsFound.length}/1 Peta Timo
             </p>
           </div>
           <button
@@ -121,13 +122,13 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
                         {unlocked ? echo.title : 'Catatan Terkunci'}
                       </h3>
                       <span className="font-mono-num text-[10px] text-[#C9A84C]">
-                        {unlocked ? echo.source : 'Jelajahi Aula'}
+                        {unlocked ? echo.source : 'Jelajahi Aula / Menara'}
                       </span>
                     </div>
                     <p className="text-xs text-[#EDE6F8]/85 mt-1.5 leading-relaxed">
                       {unlocked
                         ? echo.body
-                        : 'Ngobrol sama Timo, baca Dinding Sejarah, atau tembak 3 Target Lempar Kristal untuk membuka catatan ini.'}
+                        : 'Ngobrol sama Timo atau Pip, baca prasasti di Menara Penjaga, atau selesaikan latihan kristal untuk membuka catatan ini.'}
                     </p>
                   </div>
                 );

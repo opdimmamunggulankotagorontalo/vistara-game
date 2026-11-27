@@ -58,7 +58,7 @@ interface Firefly {
   speed: number;
 }
 
-export const RENDER_SCALE = 3;
+export const RENDER_SCALE = 2;
 
 export class PixelRenderer {
   private stars: Star[] = [];
@@ -157,7 +157,7 @@ export class PixelRenderer {
 
     this.drawUpdrafts(ctx, time, level);
     if (storyCtx?.active) {
-      this.drawStoryHubArchitecture(ctx, time, storyCtx);
+      this.drawStoryArchitecture(ctx, time, storyCtx);
     }
     this.drawTablets(ctx, level);
     this.drawLanterns(ctx, time, level);
@@ -165,6 +165,11 @@ export class PixelRenderer {
     for (const plat of level.platforms) {
       if (plat.x + plat.w < cx - 40 || plat.x > cx + VIEW_WIDTH + 40) continue;
       this.drawPlatform(ctx, time, windStrength, player, plat);
+    }
+
+    if (storyCtx?.active) {
+      this.drawSecurityShutters(ctx, time, cx, storyCtx);
+      this.drawStoryInteractables(ctx, time, cx, storyCtx);
     }
 
     this.drawBrambles(ctx, time, windStrength, cx, level);
@@ -574,21 +579,32 @@ export class PixelRenderer {
     for (const t of level.tablets) {
       const tx = Math.round(t.x);
       const ty = Math.round(t.y);
+
+      ctx.save();
+      ctx.font = 'bold 9px "Plus Jakarta Sans", system-ui, sans-serif';
+      const labelWorldW = ctx.measureText(t.label).width / RENDER_SCALE;
+      ctx.font = 'bold 8px "JetBrains Mono", monospace';
+      const hintWorldW = ctx.measureText(t.keyHint).width / RENDER_SCALE;
+      ctx.restore();
+
+      const halfW = Math.max(24, Math.ceil(Math.max(labelWorldW, hintWorldW) * 0.5) + 6);
+      const boxW = halfW * 2;
+
       ctx.fillStyle = '#2b2248';
-      ctx.fillRect(tx - 24, ty - 28, 48, 28);
+      ctx.fillRect(tx - halfW, ty - 28, boxW, 28);
       ctx.fillStyle = '#4f3f85';
-      ctx.fillRect(tx - 23, ty - 27, 46, 2);
+      ctx.fillRect(tx - halfW + 1, ty - 27, boxW - 2, 2);
       ctx.fillStyle = '#1c1533';
-      ctx.fillRect(tx - 22, ty - 24, 44, 21);
+      ctx.fillRect(tx - halfW + 2, ty - 24, boxW - 4, 21);
 
       ctx.save();
       ctx.translate(tx, ty);
       ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
       ctx.textAlign = 'center';
-      ctx.font = 'bold 13px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.font = 'bold 9px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.fillStyle = '#e9d5ff';
       ctx.fillText(t.label, 0, -16 * RENDER_SCALE);
-      ctx.font = 'bold 12px "JetBrains Mono", monospace';
+      ctx.font = 'bold 8px "JetBrains Mono", monospace';
       ctx.fillStyle = '#fde68a';
       ctx.fillText(t.keyHint, 0, -6 * RENDER_SCALE);
       ctx.restore();
@@ -867,7 +883,13 @@ export class PixelRenderer {
       if (e.elite) {
         ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
         ctx.lineWidth = 1;
-        const aY = e.kind === 'bat' || e.kind === 'gargoyle' || e.kind === 'bell' ? ey - 14 : ey - e.h - 2;
+        const aY =
+          e.kind === 'bat' ||
+          e.kind === 'gargoyle' ||
+          e.kind === 'bell' ||
+          e.kind === 'glimmer_moth'
+            ? ey - 14
+            : ey - e.h - 2;
         ctx.strokeRect(ex - 12, aY, 24, e.h + 4);
       }
 
@@ -998,6 +1020,71 @@ export class PixelRenderer {
         ctx.fillRect(ex - 2, ey - 4, 4, 4);
         ctx.fillStyle = '#e879f9';
         ctx.fillRect(ex - 1 + sway, ey + 6, 3, 4);
+      } else if (e.kind === 'watchling') {
+        // Spire Scout Sentinel with cyclops lens + brass front shield while scanning
+        const scanning = e.chargeTimer > 0;
+        const stride = !scanning && Math.abs(e.vx) > 2 ? Math.round(Math.sin(time * 9 + e.phase) * 1.5) : 0;
+        if (scanning) {
+          // Short amber scan cone in front of Watchling
+          ctx.fillStyle = 'rgba(230, 200, 117, 0.22)';
+          ctx.beginPath();
+          ctx.moveTo(ex + e.facing * 6, ey - 14);
+          ctx.lineTo(ex + e.facing * 72, ey - 26);
+          ctx.lineTo(ex + e.facing * 72, ey - 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // Legs
+        ctx.fillStyle = '#171430';
+        ctx.fillRect(ex - 5 + stride, ey - 5, 3, 5);
+        ctx.fillRect(ex + 2 - stride, ey - 5, 3, 5);
+        // Obsidian-violet armored body
+        ctx.fillStyle = flash ? '#ffffff' : '#1c1838';
+        ctx.fillRect(ex - 7, ey - 20, 14, 15);
+        ctx.fillStyle = flash ? '#fdf4ff' : '#3b356e';
+        ctx.fillRect(ex - 5, ey - 18, 10, 11);
+        // Brass crown crest & cyclops optic lens
+        ctx.fillStyle = flash ? '#ffffff' : '#c9a84c';
+        ctx.fillRect(ex - 6, ey - 22, 12, 2);
+        ctx.fillStyle = '#0f0a1e';
+        ctx.fillRect(ex + e.facing * 2 - 3, ey - 17, 6, 6);
+        ctx.fillStyle = scanning ? '#fde047' : telegraph ? '#fb7185' : '#e6c875';
+        ctx.fillRect(ex + e.facing * 2 - 2, ey - 16, 4, 4);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(ex + e.facing * 3 - 1, ey - 15, 2, 2);
+        // Front brass shield raised during scan phase
+        if (scanning) {
+          const sx = ex + e.facing * 8 - 2;
+          ctx.fillStyle = '#92400e';
+          ctx.fillRect(sx, ey - 20, 4, 16);
+          ctx.fillStyle = '#e6c875';
+          ctx.fillRect(sx + (e.facing > 0 ? 2 : 0), ey - 19, 2, 14);
+          ctx.fillStyle = '#fef3c7';
+          ctx.fillRect(sx + 1, ey - 14, 2, 4);
+        }
+      } else if (e.kind === 'glimmer_moth') {
+        // Luminous Spire Moth with fluttering violet-gold wings & dive telegraph
+        const wingFlap = Math.round(Math.sin(time * (telegraph ? 26 : 16) + e.phase) * 3.5);
+        if (telegraph) {
+          ctx.strokeStyle = 'rgba(253, 224, 71, 0.8)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(ex - 11, ey - 10, 22, 20);
+        }
+        // Luminous wings
+        ctx.fillStyle = flash ? '#ffffff' : telegraph ? '#fbbf24' : '#845cbc';
+        ctx.fillRect(ex - 11, ey - 5 + wingFlap, 7, 6);
+        ctx.fillRect(ex + 4, ey - 5 + wingFlap, 7, 6);
+        ctx.fillStyle = flash ? '#ffffff' : '#e6c875';
+        ctx.fillRect(ex - 10, ey - 3 + wingFlap, 4, 3);
+        ctx.fillRect(ex + 6, ey - 3 + wingFlap, 4, 3);
+        // Moth thorax + crystal dust core
+        ctx.fillStyle = flash ? '#ffffff' : '#2d1b69';
+        ctx.fillRect(ex - 4, ey - 6, 8, 12);
+        ctx.fillStyle = telegraph ? '#ffffff' : '#ede6f8';
+        ctx.fillRect(ex - 2, ey - 4, 4, 6);
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillRect(ex + e.facing - 2, ey - 5, 2, 2);
+        ctx.fillRect(ex + e.facing + 1, ey - 5, 2, 2);
       } else {
         // Flying Dread Bat
         const wingFlap = Math.round(Math.sin(time * 16 + e.phase) * 4);
@@ -1016,7 +1103,11 @@ export class PixelRenderer {
         ctx.fillRect(ex + 1, ey - 2, 2, 2);
       }
 
-      const isCentered = e.kind === 'bat' || e.kind === 'gargoyle' || e.kind === 'bell';
+      const isCentered =
+        e.kind === 'bat' ||
+        e.kind === 'gargoyle' ||
+        e.kind === 'bell' ||
+        e.kind === 'glimmer_moth';
       const topY = isCentered ? ey - Math.round(e.h / 2) : ey - e.h;
 
       // Encounter '!' Alert Pop Marker
@@ -1735,10 +1826,10 @@ export class PixelRenderer {
       ctx.translate(px, py);
       ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
       ctx.textAlign = 'center';
-      const size = Math.round(18 * ct.scale);
+      const size = Math.round(12 * ct.scale);
       ctx.font = `bold ${size}px "Plus Jakarta Sans", system-ui, sans-serif`;
       ctx.fillStyle = '#0f081c';
-      ctx.fillText(ct.text, 2, 2);
+      ctx.fillText(ct.text, 1, 1);
       ctx.fillStyle = ct.color;
       ctx.fillText(ct.text, 0, 0);
       ctx.restore();
@@ -1779,6 +1870,220 @@ export class PixelRenderer {
         ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
       }
       ctx.restore();
+    }
+  }
+
+  private drawStoryArchitecture(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    storyCtx: StoryRenderContext
+  ): void {
+    if (storyCtx.location === 'HUB_01') {
+      this.drawStoryHubArchitecture(ctx, time, storyCtx);
+    } else {
+      this.drawStorySpireArchitecture(ctx, time, storyCtx);
+    }
+  }
+
+  private drawStorySpireArchitecture(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    storyCtx: StoryRenderContext
+  ): void {
+    const isGuardhouse = storyCtx.location === 'W1_R03';
+    const roomSpan = storyCtx.location === 'W1_R02' ? 1960 : storyCtx.location === 'W1_R01' ? 1680 : 920;
+
+    // 1. Background gothic stone ribs, lancet windows & astrolabe rings
+    for (let x = 90; x < roomSpan - 60; x += 220) {
+      ctx.fillStyle = '#121536';
+      ctx.fillRect(x, 86, 18, 218);
+      ctx.fillStyle = '#1b204d';
+      ctx.fillRect(x + 3, 88, 12, 214);
+      ctx.fillStyle = '#2d3573';
+      ctx.fillRect(x - 2, 294, 22, 10);
+
+      // Lancet window arch beside every second rib
+      const wx = x + 88;
+      if (wx < roomSpan - 90) {
+        ctx.fillStyle = '#0d102b';
+        ctx.fillRect(wx - 18, 118, 36, 92);
+        ctx.fillStyle = '#191f4d';
+        ctx.fillRect(wx - 14, 124, 28, 82);
+        ctx.fillStyle = isGuardhouse ? 'rgba(201, 168, 76, 0.2)' : 'rgba(132, 92, 188, 0.16)';
+        ctx.fillRect(wx - 10, 130, 8, 70);
+        ctx.fillRect(wx + 2, 130, 8, 70);
+        ctx.fillStyle = '#384185';
+        ctx.fillRect(wx - 1, 122, 2, 84);
+        ctx.fillRect(wx - 16, 206, 32, 4);
+      }
+    }
+
+    // 2. Ceiling cornice strip
+    ctx.fillStyle = '#10122e';
+    ctx.fillRect(0, 0, roomSpan, 74);
+    ctx.fillStyle = '#2a3066';
+    ctx.fillRect(0, 74, roomSpan, 4);
+    ctx.fillStyle = '#c9a84c';
+    ctx.fillRect(0, 78, roomSpan, 1);
+
+    // 3. Scan Beam Projector Housings
+    const lockdown = storyCtx.lockdownTimer > 0;
+    for (const beam of storyCtx.scanBeams) {
+      const bx = Math.round(beam.originX);
+      const by = Math.round(beam.originY);
+      const pulse = Math.sin(time * 6 + beam.phase) > 0;
+      // Mount bracket
+      ctx.fillStyle = '#1f2454';
+      ctx.fillRect(bx - 8, by - 10, 16, 12);
+      ctx.fillStyle = '#474f8f';
+      ctx.fillRect(bx - 6, by - 8, 12, 8);
+      ctx.fillStyle = '#c9a84c';
+      ctx.fillRect(bx - 7, by - 10, 14, 2);
+      // Optic lens emitter
+      ctx.fillStyle = lockdown
+        ? pulse
+          ? '#fb7185'
+          : '#e11d48'
+        : '#e6c875';
+      ctx.fillRect(bx - 3, by - 3, 6, 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(bx - 1, by - 1, 2, 2);
+    }
+  }
+
+  private drawSecurityShutters(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    camX: number,
+    storyCtx: StoryRenderContext
+  ): void {
+    for (const sh of storyCtx.shutters) {
+      if (sh.x + sh.w < camX - 40 || sh.x > camX + VIEW_WIDTH + 40) continue;
+      const sx = Math.round(sh.x);
+      const sy = Math.round(sh.y);
+      // Frame jambs
+      ctx.fillStyle = '#2a2f63';
+      ctx.fillRect(sx - 2, sy, sh.w + 4, 5);
+      if (sh.opened) {
+        // Retracted crystal latch glow
+        ctx.fillStyle = '#c9a84c';
+        ctx.fillRect(sx + 2, sy + 2, sh.w - 4, 3);
+        continue;
+      }
+      // Locked vertical barrier rods
+      ctx.fillStyle = '#181433';
+      ctx.fillRect(sx + 2, sy + 4, sh.w - 4, sh.h - 4);
+      const pulse = Math.sin(time * 7) > 0;
+      ctx.fillStyle = pulse ? '#f43f5e' : '#a855f7';
+      ctx.fillRect(sx + 4, sy + 6, 3, sh.h - 8);
+      ctx.fillRect(sx + sh.w - 7, sy + 6, 3, sh.h - 8);
+      for (let ry = sy + 14; ry < sy + sh.h - 6; ry += 16) {
+        ctx.fillStyle = '#c9a84c';
+        ctx.fillRect(sx + 2, ry, sh.w - 4, 2);
+      }
+    }
+  }
+
+  private drawStoryInteractables(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    camX: number,
+    storyCtx: StoryRenderContext
+  ): void {
+    if (storyCtx.location === 'HUB_01') return;
+
+    for (const item of storyCtx.interactables) {
+      if (item.x < camX - 80 || item.x > camX + VIEW_WIDTH + 80) continue;
+      const ix = Math.round(item.x);
+      const iy = Math.round(item.y);
+
+      if (item.kind === 'door_portal') {
+        const lockedBySwitch =
+          Boolean(item.requiresSwitchId) &&
+          !storyCtx.flippedSwitches.includes(item.requiresSwitchId!);
+        const lockedByLockdown = Boolean(item.lockedDuringLockdown) && storyCtx.lockdownTimer > 0;
+        const locked = lockedBySwitch || lockedByLockdown;
+        ctx.fillStyle = '#1b1640';
+        ctx.fillRect(ix - 22, iy - 62, 44, 62);
+        ctx.fillStyle = '#3c4280';
+        ctx.fillRect(ix - 20, iy - 60, 6, 60);
+        ctx.fillRect(ix + 14, iy - 60, 6, 60);
+        ctx.fillRect(ix - 24, iy - 66, 48, 7);
+        ctx.fillStyle = locked ? '#e11d48' : '#c9a84c';
+        ctx.fillRect(ix - 24, iy - 66, 48, 2);
+        // Inner portal glow
+        ctx.fillStyle = locked ? 'rgba(225, 29, 72, 0.35)' : 'rgba(185, 154, 225, 0.45)';
+        ctx.fillRect(ix - 12, iy - 54, 24, 54);
+        ctx.fillStyle = locked ? '#fb7185' : '#ede6f8';
+        ctx.fillRect(ix - 3, iy - 46, 6, 46);
+      } else if (item.kind === 'w1_r04_gate') {
+        ctx.fillStyle = '#18143a';
+        ctx.fillRect(ix - 28, iy - 76, 56, 76);
+        ctx.fillStyle = '#474f8f';
+        ctx.fillRect(ix - 26, iy - 74, 10, 74);
+        ctx.fillRect(ix + 16, iy - 74, 10, 74);
+        ctx.fillStyle = '#c9a84c';
+        ctx.fillRect(ix - 30, iy - 80, 60, 5);
+        ctx.fillStyle = storyCtx.anchorActivated ? '#845cbc' : '#2d1b69';
+        ctx.fillRect(ix - 14, iy - 66, 28, 66);
+        ctx.fillStyle = storyCtx.anchorActivated ? '#fde68a' : '#6b3fa0';
+        ctx.fillRect(ix - 2, iy - 52, 4, 24);
+      } else if (item.kind === 'resting_anchor') {
+        ctx.fillStyle = '#2d1b69';
+        ctx.fillRect(ix - 16, iy - 6, 32, 6);
+        ctx.fillStyle = storyCtx.anchorActivated ? '#c9a84c' : '#845cbc';
+        ctx.fillRect(ix - 14, iy - 7, 28, 2);
+      } else if (item.kind === 'switch_plate') {
+        const flipped = item.switchId ? storyCtx.flippedSwitches.includes(item.switchId) : false;
+        ctx.fillStyle = '#2a2452';
+        ctx.fillRect(ix - 10, iy - 4, 20, 4);
+        ctx.fillStyle = flipped ? '#c9a84c' : '#a855f7';
+        const tilt = flipped ? 4 : -4;
+        ctx.fillRect(ix + tilt - 2, iy - 16, 4, 12);
+        ctx.fillStyle = flipped ? '#fef08a' : '#f0abfc';
+        ctx.fillRect(ix + tilt - 3, iy - 19, 6, 4);
+      } else if (item.kind === 'pip_lens_shard') {
+        const bob = Math.round(Math.sin(time * 4) * 3);
+        ctx.fillStyle = 'rgba(201, 168, 76, 0.25)';
+        ctx.fillRect(ix - 9, iy - 22 + bob, 18, 18);
+        ctx.fillStyle = '#845cbc';
+        ctx.fillRect(ix - 4, iy - 20 + bob, 8, 12);
+        ctx.fillStyle = '#ede6f8';
+        ctx.fillRect(ix - 2, iy - 22 + bob, 4, 16);
+        ctx.fillStyle = '#c9a84c';
+        ctx.fillRect(ix - 6, iy - 16 + bob, 12, 4);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(ix - 1, iy - 18 + bob, 2, 6);
+      } else if (item.kind === 'map_fragment') {
+        const bob = Math.round(Math.sin(time * 3.5) * 2.5);
+        ctx.fillStyle = '#c9a84c';
+        ctx.fillRect(ix - 7, iy - 15 + bob, 14, 10);
+        ctx.fillStyle = '#ede6f8';
+        ctx.fillRect(ix - 5, iy - 14 + bob, 10, 8);
+        ctx.fillStyle = '#6b3fa0';
+        ctx.fillRect(ix - 3, iy - 12 + bob, 6, 2);
+        ctx.fillRect(ix - 3, iy - 9 + bob, 4, 2);
+      } else if (item.kind === 'echo_shrine') {
+        const unlocked = item.echoId ? storyCtx.collectedIds.includes(item.echoId) : false;
+        ctx.fillStyle = '#1b1640';
+        ctx.fillRect(ix - 11, iy - 32, 22, 32);
+        ctx.fillStyle = '#383d75';
+        ctx.fillRect(ix - 9, iy - 30, 18, 28);
+        ctx.fillStyle = unlocked ? '#c9a84c' : '#b99ae1';
+        ctx.fillRect(ix - 5, iy - 24, 10, 2);
+        ctx.fillRect(ix - 4, iy - 19, 8, 2);
+        ctx.fillRect(ix - 6, iy - 14, 12, 2);
+        ctx.fillStyle = '#ede6f8';
+        ctx.fillRect(ix - 2, iy - 28, 4, 2);
+      } else if (item.kind === 'facet_cache') {
+        const bob = Math.round(Math.sin(time * 4.5 + ix) * 2);
+        ctx.fillStyle = '#c9a84c';
+        ctx.fillRect(ix - 4, iy - 15 + bob, 8, 8);
+        ctx.fillStyle = '#fde68a';
+        ctx.fillRect(ix - 2, iy - 17 + bob, 4, 12);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(ix - 1, iy - 14 + bob, 2, 5);
+      }
     }
   }
 
@@ -1862,7 +2167,7 @@ export class PixelRenderer {
     ctx.fillRect(ax - 14, ay - 7, 28, 2);
 
     // 2. Timo's Cartography Map Table & Floating Scroll
-    if (storyCtx.npcs[0]) {
+    if (storyCtx.npcs[0] && storyCtx.npcs[0].id === 'timo') {
       const tx = Math.round(storyCtx.npcs[0].x + 22);
       const ty = Math.round(storyCtx.npcs[0].y);
       // Table legs & wooden slab
@@ -1965,6 +2270,68 @@ export class PixelRenderer {
     ctx.fillRect(gx - 3, gy - 98, 6, 6);
   }
 
+  private drawPipDrone(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    px: number,
+    py: number,
+    facing: number,
+    damaged: boolean,
+    label?: string
+  ): void {
+    const hover = Math.round(Math.sin(time * (damaged ? 2.6 : 4.2)) * (damaged ? 1 : 2.5));
+    const bx = Math.round(px);
+    const by = Math.round(py + hover);
+
+    // Mini lens drone wings
+    const wingBeat = damaged ? 1 : Math.round(Math.sin(time * 14) * 2);
+    ctx.fillStyle = '#4a2c8a';
+    ctx.fillRect(bx - 10, by - 4 + wingBeat, 4, 5);
+    if (!damaged) {
+      ctx.fillRect(bx + 6, by - 4 + wingBeat, 4, 5);
+      ctx.fillStyle = '#c9a84c';
+      ctx.fillRect(bx - 11, by - 3 + wingBeat, 2, 2);
+      ctx.fillRect(bx + 9, by - 3 + wingBeat, 2, 2);
+    } else {
+      // Cracked stub right wing
+      ctx.fillStyle = '#2d1b69';
+      ctx.fillRect(bx + 6, by - 2, 3, 2);
+    }
+
+    // Round dark-violet chassis
+    ctx.fillStyle = '#1a1230';
+    ctx.fillRect(bx - 6, by - 6, 12, 12);
+    ctx.fillStyle = '#6b3fa0';
+    ctx.fillRect(bx - 5, by - 5, 10, 10);
+    // Gold lens bezel
+    ctx.fillStyle = '#c9a84c';
+    ctx.fillRect(bx - 3, by - 6, 6, 2);
+
+    // Expressive eye iris (flickers dimly when damaged, glows bright amethyst when healed)
+    const flicker = !damaged || Math.sin(time * 11) > -0.35;
+    ctx.fillStyle = '#0f0a1e';
+    ctx.fillRect(bx - 3 + facing, by - 3, 6, 6);
+    if (flicker) {
+      ctx.fillStyle = damaged ? '#b99ae1' : '#f0abfc';
+      ctx.fillRect(bx - 2 + facing, by - 2, 4, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(bx - 1 + facing, by - 1, 2, 2);
+    }
+
+    if (label) {
+      ctx.save();
+      ctx.translate(bx, by - 11);
+      ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#0f0a1e';
+      ctx.fillText(label, 1, 1);
+      ctx.fillStyle = damaged ? '#b99ae1' : '#fde68a';
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    }
+  }
+
   private drawStoryNpcs(
     ctx: CanvasRenderingContext2D,
     time: number,
@@ -1975,6 +2342,14 @@ export class PixelRenderer {
       const nx = Math.round(npc.x);
       const ny = Math.round(npc.y);
       const facing = player.x < npc.x ? -1 : 1;
+
+      if (npc.id === 'pip') {
+        ctx.fillStyle = 'rgba(15, 10, 30, 0.5)';
+        ctx.fillRect(nx - 5, ny - 1, 10, 2);
+        this.drawPipDrone(ctx, time, nx, ny - 12, facing, Boolean(npc.damaged), 'PIP');
+        continue;
+      }
+
       const hover = Math.round(Math.sin(time * 3.4 + npc.bobPhase) * 1.5);
 
       // Soft contact shadow
@@ -2019,12 +2394,24 @@ export class PixelRenderer {
       ctx.translate(nx, by - 26);
       ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
       ctx.textAlign = 'center';
-      ctx.font = 'bold 15px "JetBrains Mono", monospace';
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
       ctx.fillStyle = '#0f0a1e';
       ctx.fillText('TIMO', 1, 1);
       ctx.fillStyle = '#fde68a';
       ctx.fillText('TIMO', 0, 0);
       ctx.restore();
+    }
+
+    // Hovering healed Pip Companion beside Tara
+    if (storyCtx.pipCompanion.active) {
+      this.drawPipDrone(
+        ctx,
+        time,
+        storyCtx.pipCompanion.x,
+        storyCtx.pipCompanion.y,
+        player.facing,
+        false
+      );
     }
   }
 
@@ -2057,7 +2444,7 @@ export class PixelRenderer {
       ctx.translate(tx, ty - 14);
       ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
       ctx.textAlign = 'center';
-      ctx.font = 'bold 14px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.font = 'bold 10px "Plus Jakarta Sans", system-ui, sans-serif';
       const label = target.hit ? 'KENA!' : target.label.toUpperCase();
       ctx.fillStyle = '#0f0a1e';
       ctx.fillText(label, 1, 1);
@@ -2082,19 +2469,19 @@ export class PixelRenderer {
     ctx.translate(px, py);
     ctx.scale(1 / RENDER_SCALE, 1 / RENDER_SCALE);
     ctx.textAlign = 'center';
-    ctx.font = 'bold 16px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.font = 'bold 11px "Plus Jakarta Sans", system-ui, sans-serif';
     const text = `[${prompt.keyHint}] ${prompt.label}`;
-    const width = Math.max(140, Math.round(ctx.measureText(text).width + 28));
-    const h = 34;
+    const width = Math.max(96, Math.round(ctx.measureText(text).width + 20));
+    const h = 24;
 
     ctx.fillStyle = 'rgba(15, 10, 30, 0.94)';
     ctx.fillRect(-Math.floor(width / 2), -h, width, h);
     ctx.strokeStyle = '#c9a84c';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(-Math.floor(width / 2) + 1, -h + 1, width - 2, h - 2);
 
     ctx.fillStyle = '#f5f0fc';
-    ctx.fillText(text, 0, -11);
+    ctx.fillText(text, 0, -8);
     ctx.restore();
   }
 }

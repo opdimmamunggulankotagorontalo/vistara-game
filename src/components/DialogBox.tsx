@@ -31,6 +31,32 @@ function SpeakerPortrait({ speaker }: { speaker: SpeakerId }) {
     );
   }
 
+  if (speaker === 'PIP') {
+    return (
+      <svg viewBox="0 0 32 32" className="w-12 h-12 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">
+        <rect width="32" height="32" fill="#1A1230" />
+        {/* Crystal Wings */}
+        <rect x="2" y="12" width="5" height="7" fill="#845CBC" />
+        <rect x="25" y="12" width="5" height="7" fill="#845CBC" />
+        <rect x="3" y="14" width="3" height="3" fill="#EDE6F8" />
+        <rect x="26" y="14" width="3" height="3" fill="#EDE6F8" />
+        {/* Antenna */}
+        <rect x="15" y="4" width="2" height="4" fill="#C9A84C" />
+        <rect x="14" y="3" width="4" height="2" fill="#FDE68A" />
+        {/* Chassis & Gold Bezel */}
+        <rect x="8" y="8" width="16" height="16" fill="#2D1B69" />
+        <rect x="9" y="9" width="14" height="14" fill="#4A2C8A" />
+        <rect x="10" y="10" width="12" height="12" fill="#0F0A1E" />
+        {/* Glowing Amethyst/Gold Optic Lens */}
+        <rect x="11" y="11" width="10" height="10" fill="#C9A84C" />
+        <rect x="12" y="12" width="8" height="8" fill="#1A1230" />
+        <rect x="13" y="13" width="6" height="6" fill="#E879F9" />
+        <rect x="14" y="14" width="3" height="3" fill="#FEF08A" />
+        <rect x="17" y="17" width="2" height="2" fill="#FFFFFF" />
+      </svg>
+    );
+  }
+
   if (speaker === 'ANCHOR' || speaker === 'GATE' || speaker === 'MEMORY') {
     return (
       <svg viewBox="0 0 32 32" className="w-12 h-12 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">

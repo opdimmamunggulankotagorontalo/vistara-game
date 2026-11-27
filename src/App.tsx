@@ -43,11 +43,16 @@ const INITIAL_HUD: HudSnapshot = {
   mode: 'endless',
   story: {
     mode: 'endless',
+    location: 'HUB_01',
     locationName: 'Titik Awal — Aula Cahaya',
     facetShards: 0,
     activeObjective: '',
     checklist: [],
     prologComplete: false,
+    pipCompanionActive: false,
+    stealthExposure: 0,
+    lockdownRemaining: 0,
+    hasScanBeamsInRoom: false,
     nearbyPrompt: null,
     activeDialog: null,
     memoryWallOpen: false,
@@ -101,8 +106,9 @@ export default function App() {
     };
     document.body.dataset.state = stateMap[hud.phase];
     document.body.dataset.mode = hud.mode;
+    document.body.dataset.location = hud.story?.location ?? 'HUB_01';
     document.body.dataset.nearby = hud.story?.nearbyPrompt?.id ?? '';
-  }, [hud.phase, hud.mode, hud.story?.nearbyPrompt?.id]);
+  }, [hud.phase, hud.mode, hud.story?.location, hud.story?.nearbyPrompt?.id]);
 
   const handleStartStory = useCallback((continueExisting: boolean) => {
     engineRef.current?.startStoryMode(continueExisting);
@@ -171,6 +177,10 @@ export default function App() {
             hasSavedStory={Boolean(hud.story?.hasSavedStory)}
             savedShards={hud.story?.facetShards ?? 0}
             prologComplete={Boolean(hud.story?.prologComplete)}
+            savedLocation={hud.story?.progress.location ?? 'HUB_01'}
+            enteredSpire={Boolean(hud.story?.progress.enteredSpire)}
+            pipHealed={Boolean(hud.story?.progress.pipHealed)}
+            w1R03AnchorActivated={Boolean(hud.story?.progress.w1R03AnchorActivated)}
             bestDistanceMeters={hud.bestDistanceMeters}
             onStartStory={handleStartStory}
             onStartEndless={handleStartEndless}
@@ -236,7 +246,11 @@ export default function App() {
                   className="min-h-[44px] w-full px-5 py-2.5 bg-[#2D1B69] hover:bg-[#4A2C8A] text-[#EDE6F8] font-pixel text-xs tracking-wider border border-[#845CBC] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  {hud.mode === 'story' ? 'Muat Ulang Aula' : 'Ulangi Lari'}
+                  {hud.mode === 'story'
+                    ? hud.story?.location === 'HUB_01'
+                      ? 'Muat Ulang Aula'
+                      : 'Muat Ulang Ruangan'
+                    : 'Ulangi Lari'}
                 </button>
                 <button
                   type="button"

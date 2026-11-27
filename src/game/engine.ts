@@ -1,6 +1,5 @@
 import { SoundEngine } from './audio';
 import {
-  createHubWorld,
   HUB_MAX_X,
   HUB_SPAWN_X,
   HUB_SPAWN_Y,
@@ -20,25 +19,49 @@ import {
 } from './level';
 import { PixelRenderer, RENDER_SCALE } from './renderer';
 import {
+  isPlayerExposedToScanBeams,
+  OcclusionBox,
+  ScanBeamConfig,
+  stepStealthDetection,
+} from './scanBeam';
+import { createStoryRoomWorld } from './spireLevels';
+import {
+  buildEchoShrineDialog,
+  buildLensShardPickupDialog,
+  buildLockedGuardhouseDoorDialog,
+  buildLockedShutterDialog,
+  buildMapFragmentDialog,
   buildNorthGateDialog,
+  buildPipFollowUpDialog,
+  buildPipIntroDialog,
   buildRestingAnchorDialog,
   buildTimoFollowUpDialog,
   buildTimoIntroDialog,
+  buildW1EntryDialog,
+  buildW1R04GateDialog,
   buildWakeUpDialog,
-  HUB_LOCATION_NAME,
 } from './storyData';
 import {
+  activateGuardhouseAnchor,
+  applyPipChoice,
   applyTimoChoice,
+  collectMapFragment,
+  collectPipLensShard,
+  collectSpireShard,
   createInitialStoryProgress,
+  flipSecuritySwitch,
   getActiveObjectiveText,
   getPrologChecklist,
   getPrologMissingSteps,
+  getStoryLocationName,
+  healPipWithLensShard,
   isPrologReadyForGate,
   markMemoryWallChecked,
   markTrainingTargetHit,
   parseStorySave,
   serializeStorySave,
   STORY_SAVE_KEY,
+  unlockEcho,
 } from './storyState';
 import {
   DialogChoice,
@@ -46,7 +69,9 @@ import {
   DialogSession,
   GameMode,
   NpcActor,
+  SecurityShutter,
   StoryInteractable,
+  StoryLocationId,
   StoryProgress,
   StoryRenderContext,
   TrainingTarget,
@@ -210,13 +235,21 @@ export class GameEngine {
   private lastHudKey = '';
   private onHudUpdate: (snapshot: HudSnapshot) => void;
 
-  // Story Mode (HUB_01 Prolog) State
+  // Story Mode (HUB_01 Prolog + Chapter 1 Spire Rooms) State
   private mode: GameMode = 'endless';
   private storyProgress: StoryProgress = createInitialStoryProgress();
   private hasSavedStory = false;
+  private storyRoomMaxX = HUB_MAX_X;
   private hubNpcs: NpcActor[] = [];
   private hubInteractables: StoryInteractable[] = [];
   private hubTargets: TrainingTarget[] = [];
+  private storyScanBeams: ScanBeamConfig[] = [];
+  private storyShutters: SecurityShutter[] = [];
+  private stealthExposure = 0;
+  private lockdownTimer = 0;
+  private lastScanWarnBeep = 0;
+  private pipCompanionX = HUB_SPAWN_X;
+  private pipCompanionY = HUB_SPAWN_Y - 26;
   private activeDialog: DialogSession | null = null;
   private memoryWallOpen = false;
   private swordTargetHintCd = 0;
@@ -503,15 +536,86 @@ export class GameEngine {
     this.mode = 'endless';
     this.activeDialog = null;
     this.memoryWallOpen = false;
+    this.storyRoomMaxX = HUB_MAX_X;
     this.hubNpcs = [];
     this.hubInteractables = [];
     this.hubTargets = [];
+    this.storyScanBeams = [];
+    this.storyShutters = [];
+    this.stealthExposure = 0;
+    this.lockdownTimer = 0;
     this.level = createSanctuaryLevel();
     this.player = this.createInitialPlayer();
     this.resetTransientRunState();
     this.activeZoneName = 'Taman Cahaya Bulan';
     this.snapCameraToPlayer();
     this.setPhase('PLAYING');
+  }
+
+  private loadStoryRoom(
+    location: StoryLocationId,
+    spawnX?: number,
+    spawnY?: number,
+    openEntryDialog = false
+  ): void {
+    const room = createStoryRoomWorld(location, this.storyProgress);
+    this.level = room.level;
+    this.hubNpcs = room.npcs;
+    this.hubInteractables = room.interactables;
+    this.hubTargets = room.trainingTargets;
+    this.storyScanBeams = room.scanBeams;
+    this.storyShutters = room.shutters;
+    this.storyRoomMaxX = room.maxX;
+
+    this.particles = [];
+    this.afterimages = [];
+    this.projectiles = [];
+    this.slashArcs = [];
+    this.eruptions = [];
+    this.crystalBursts = [];
+    this.hitSlashes = [];
+    this.combatTexts = [];
+    this.eruptionPending = false;
+    this.crystalComboPending = false;
+    this.stealthExposure = 0;
+    this.lockdownTimer = 0;
+    this.lastScanWarnBeep = 0;
+
+    const sx = spawnX ?? room.defaultSpawnX;
+    const sy = spawnY ?? room.defaultSpawnY;
+    this.player.x = sx;
+    this.player.y = sy;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.dashing = false;
+    this.player.gliding = false;
+    this.player.crouching = false;
+    this.player.attackTimer = 0;
+    this.player.airJumpsLeft = 1;
+    this.player.airDashesLeft = 1;
+    this.player.spawnX = sx;
+    this.player.spawnY = sy;
+
+    this.pipCompanionX = sx - this.player.facing * 18;
+    this.pipCompanionY = sy - 28;
+
+    this.storyProgress = {
+      ...this.storyProgress,
+      location,
+      enteredSpire: this.storyProgress.enteredSpire || location !== 'HUB_01',
+    };
+    this.saveStoryProgress();
+    this.activeZoneName = getStoryLocationName(location);
+    this.setBiomeSmooth(room.biome);
+    this.setWeatherSmooth(
+      location === 'HUB_01' && isPrologReadyForGate(this.storyProgress) ? 'stardust' : 'clear'
+    );
+    this.snapCameraToPlayer();
+    this.emitHud(true);
+
+    if (openEntryDialog && location === 'W1_R01' && !this.storyProgress.w1EntrySeen) {
+      this.openDialog('w1_entry', buildW1EntryDialog(), 'mark_w1_entry_seen');
+    }
   }
 
   public startStoryMode(continueExisting = true): void {
@@ -536,23 +640,20 @@ export class GameEngine {
       }
     }
 
-    const hub = createHubWorld(this.storyProgress);
-    this.level = hub.level;
-    this.hubNpcs = hub.npcs;
-    this.hubInteractables = hub.interactables;
-    this.hubTargets = hub.trainingTargets;
-
     this.player = this.createInitialPlayer();
-    this.player.x = HUB_SPAWN_X;
-    this.player.y = HUB_SPAWN_Y;
-    this.player.spawnX = HUB_SPAWN_X;
-    this.player.spawnY = HUB_SPAWN_Y;
     this.resetTransientRunState();
-    this.activeZoneName = HUB_LOCATION_NAME;
-    this.snapCameraToPlayer();
+
+    const startLoc = continueExisting ? this.storyProgress.location : 'HUB_01';
+    const anchorSpawnX =
+      startLoc === 'W1_R03' && this.storyProgress.w1R03AnchorActivated
+        ? 348
+        : startLoc === 'HUB_01' && this.storyProgress.anchorActivated
+          ? 164
+          : undefined;
+    this.loadStoryRoom(startLoc, anchorSpawnX, 304, false);
     this.setPhase('PLAYING');
 
-    if (!this.storyProgress.wokeUp) {
+    if (!this.storyProgress.wokeUp && startLoc === 'HUB_01') {
       this.openDialog('wakeup', buildWakeUpDialog(), 'mark_woke_up');
     }
   }
@@ -562,9 +663,14 @@ export class GameEngine {
     this.mode = 'endless';
     this.activeDialog = null;
     this.memoryWallOpen = false;
+    this.storyRoomMaxX = HUB_MAX_X;
     this.hubNpcs = [];
     this.hubInteractables = [];
     this.hubTargets = [];
+    this.storyScanBeams = [];
+    this.storyShutters = [];
+    this.stealthExposure = 0;
+    this.lockdownTimer = 0;
     this.level = createSanctuaryLevel();
     this.player = this.createInitialPlayer();
     this.resetTransientRunState();
@@ -586,6 +692,9 @@ export class GameEngine {
     this.impactFlashTimer = 0;
     this.timeScale = 1;
     this.slowMoTimer = 0;
+    this.stealthExposure = 0;
+    this.lockdownTimer = 0;
+    this.lastScanWarnBeep = 0;
     const baseZoom = this.getBaseCamZoom();
     this.camZoom = baseZoom;
     this.targetCamZoom = baseZoom;
@@ -680,10 +789,28 @@ export class GameEngine {
     }
   }
 
+  private handleStoryZeroHearts(): void {
+    const respawnLoc = this.storyProgress.respawnLocation;
+    const rx = respawnLoc === 'W1_R03' ? 348 : this.storyProgress.anchorActivated ? 164 : HUB_SPAWN_X;
+    this.hearts = MAX_HEARTS;
+    this.player.crystalEnergy = MAX_CRYSTAL_ENERGY;
+    this.player.crystalOverheated = false;
+    this.player.invulnTimer = 1.25;
+    this.loadStoryRoom(respawnLoc, rx, 304, false);
+    this.audio.playRespawn();
+    this.spawnBurst(rx, 290, 24, '#c9a84c', 'spark');
+    this.spawnCombatText(rx, 268, 'PULIH DI BATU SIMPAN', '#fde68a', 1.05);
+    this.emitHud(true);
+  }
+
   private respawnAtCheckpoint(loseHeart: boolean): void {
     if (loseHeart) {
       this.hearts = Math.max(0, this.hearts - 1);
       if (this.hearts <= 0) {
+        if (this.mode === 'story') {
+          this.handleStoryZeroHearts();
+          return;
+        }
         this.saveBestDistance(this.getDistanceMeters());
         this.audio.playHurt();
         this.setPhase('GAME_OVER');
@@ -741,8 +868,12 @@ export class GameEngine {
     this.spawnRing(p.x, p.y - 14, '#fb7185');
 
     if (this.hearts <= 0) {
-      this.saveBestDistance(this.getDistanceMeters());
-      this.setPhase('GAME_OVER');
+      if (this.mode === 'story') {
+        this.handleStoryZeroHearts();
+      } else {
+        this.saveBestDistance(this.getDistanceMeters());
+        this.setPhase('GAME_OVER');
+      }
     } else {
       this.emitHud(true);
     }
@@ -777,8 +908,13 @@ export class GameEngine {
       const bIdx = Math.floor(this.worldTime / 26);
       this.setBiomeSmooth(getBiomeForChunk(bIdx * 5));
     } else if (this.mode === 'story') {
-      this.setBiomeSmooth('courtyard');
-      this.setWeatherSmooth(isPrologReadyForGate(this.storyProgress) ? 'stardust' : 'clear');
+      if (this.storyProgress.location === 'HUB_01') {
+        this.setBiomeSmooth('courtyard');
+        this.setWeatherSmooth(isPrologReadyForGate(this.storyProgress) ? 'stardust' : 'clear');
+      } else {
+        this.setBiomeSmooth('spire');
+        this.setWeatherSmooth('clear');
+      }
     } else {
       const dist = this.getDistanceMeters();
       const stage = Math.floor(dist / 160) % WEATHER_ORDER.length;
@@ -886,6 +1022,19 @@ export class GameEngine {
     this.stepCrystalBursts(simDt);
     this.stepHitSlashes(simDt);
     this.stepCombatTexts(dt);
+    if (this.mode === 'story') {
+      if (!this.activeDialog && !this.memoryWallOpen) {
+        this.stepScanBeams(simDt);
+      }
+      if (this.storyProgress.pipHealed && this.storyProgress.location !== 'HUB_01') {
+        const targetPx = this.player.x - this.player.facing * 20;
+        const targetPy =
+          this.player.y - (this.player.crouching ? 18 : 28) + Math.sin(this.worldTime * 3.8) * 3;
+        const follow = 1 - Math.exp(-7 * dt);
+        this.pipCompanionX += (targetPx - this.pipCompanionX) * follow;
+        this.pipCompanionY += (targetPy - this.pipCompanionY) * follow;
+      }
+    }
     if (!this.activeDialog && !this.memoryWallOpen) {
       this.stepInteractions(prevPlayerY);
     }
@@ -1599,7 +1748,12 @@ export class GameEngine {
   }
 
   private getEnemyBounds(e: Enemy): { left: number; right: number; top: number; bottom: number } {
-    if (e.kind === 'bat' || e.kind === 'gargoyle' || e.kind === 'bell') {
+    if (
+      e.kind === 'bat' ||
+      e.kind === 'gargoyle' ||
+      e.kind === 'bell' ||
+      e.kind === 'glimmer_moth'
+    ) {
       return {
         left: e.x - e.w / 2,
         right: e.x + e.w / 2,
@@ -1615,7 +1769,96 @@ export class GameEngine {
     };
   }
 
-  private damageEnemy(enemy: Enemy, dmg: number, sourceX: number, fromSword = false): void {
+  private getStoryOcclusionBoxes(): OcclusionBox[] {
+    const boxes: OcclusionBox[] = [];
+    for (const plat of this.level.platforms) {
+      if (plat.oneWay || plat.crumbleState === 'broken') continue;
+      boxes.push({
+        x0: plat.x,
+        y0: plat.y,
+        x1: plat.x + plat.w,
+        y1: plat.y + plat.h,
+      });
+    }
+    for (const sh of this.storyShutters) {
+      if (sh.opened) continue;
+      boxes.push({
+        x0: sh.x,
+        y0: sh.y,
+        x1: sh.x + sh.w,
+        y1: sh.y + sh.h,
+      });
+    }
+    return boxes;
+  }
+
+  private stepScanBeams(dt: number): void {
+    if (this.storyScanBeams.length === 0) {
+      this.stealthExposure = 0;
+      this.lockdownTimer = 0;
+      return;
+    }
+    const blockers = this.getStoryOcclusionBoxes();
+    const exposed = isPlayerExposedToScanBeams(
+      this.player.x,
+      this.player.y,
+      this.player.crouching,
+      this.player.dashing,
+      this.storyScanBeams,
+      this.worldTime,
+      blockers
+    );
+    const res = stepStealthDetection(this.stealthExposure, this.lockdownTimer, exposed, dt);
+    this.stealthExposure = res.detectionMeter;
+    this.lockdownTimer = res.lockdownTimer;
+
+    if (exposed && this.lockdownTimer <= 0 && this.stealthExposure > 0.14) {
+      if (this.worldTime - this.lastScanWarnBeep >= 0.2) {
+        this.lastScanWarnBeep = this.worldTime;
+        this.audio.playScanWarn();
+      }
+    }
+
+    if (res.triggeredLockdown) {
+      this.audio.playLockdownAlarm();
+      this.triggerShake(3.4, 0.22);
+      this.storyProgress = {
+        ...this.storyProgress,
+        lockdownsTriggered: this.storyProgress.lockdownsTriggered + 1,
+      };
+      this.saveStoryProgress();
+      this.spawnCombatText(this.player.x, this.player.y - 40, 'TERDETEKSI! LOCKDOWN', '#fb7185', 1.15);
+      this.spawnBurst(this.player.x, this.player.y - 16, 22, '#f43f5e', 'spark');
+      this.spawnRing(this.player.x, this.player.y - 16, '#fb7185', 1.8);
+      for (const e of this.level.enemies) {
+        if (Math.abs(e.x - this.player.x) < 260) {
+          e.alerted = true;
+          e.alertPopTimer = 0.9;
+        }
+      }
+      this.emitHud(true);
+    }
+  }
+
+  private damageEnemy(
+    enemy: Enemy,
+    dmg: number,
+    sourceX: number,
+    fromSword = false,
+    bypassShield = false
+  ): void {
+    // Watchling raises a front brass shield during its scan phase
+    if (enemy.kind === 'watchling' && enemy.chargeTimer > 0 && !bypassShield) {
+      const fromFront = (sourceX - enemy.x) * enemy.facing >= -2;
+      if (fromFront) {
+        this.audio.playDeflect();
+        this.spawnBurst(enemy.x + enemy.facing * 8, enemy.y - 12, 12, '#fde68a', 'spark');
+        this.spawnRing(enemy.x + enemy.facing * 8, enemy.y - 12, '#c9a84c', 1.0);
+        this.spawnCombatText(enemy.x, enemy.y - 26, 'PERISAI! LOMPAT KE BELAKANG', '#fde68a', 0.9);
+        return;
+      }
+    }
+
     enemy.hp -= dmg;
     enemy.hitFlashTimer = 0.16;
     enemy.alerted = true;
@@ -2465,6 +2708,133 @@ export class GameEngine {
           }
         }
         e.y = e.baseY + Math.sin(this.worldTime * 2.5 + e.phase) * 7;
+      } else if (e.kind === 'watchling') {
+        // Watchling Patrol Drone: patrols floor, pauses to project an amber scan cone with front brass shield!
+        if (e.telegraphTimer > 0) {
+          e.telegraphTimer -= dt;
+          e.vx = 0;
+          if (e.telegraphTimer <= 0) {
+            e.chargeTimer = 1.65;
+          }
+        } else if (e.chargeTimer > 0) {
+          e.chargeTimer -= dt;
+          e.vx = 0;
+          const frontDist = (p.x - e.x) * e.facing;
+          if (
+            this.phase === 'PLAYING' &&
+            this.mode === 'story' &&
+            !this.activeDialog &&
+            !this.memoryWallOpen &&
+            !p.dashing &&
+            frontDist >= 4 &&
+            frontDist <= 74 &&
+            Math.abs(p.y - e.y) < 34
+          ) {
+            this.stealthExposure = Math.min(1, this.stealthExposure + dt * 1.45);
+            if (Math.random() > 0.65) {
+              this.pushParticle({
+                x: e.x + e.facing * (12 + Math.random() * 44),
+                y: e.y - 12 + (Math.random() * 10 - 5),
+                vx: e.facing * 24,
+                vy: -8,
+                life: 0.2,
+                maxLife: 0.2,
+                size: 1,
+                color: '#fde68a',
+                kind: 'spark',
+                gravity: 0,
+                windFactor: 0.1,
+              });
+            }
+          }
+        } else {
+          if (
+            this.phase === 'PLAYING' &&
+            this.lockdownTimer <= 0 &&
+            (e.attackCooldown ?? 0) <= 0 &&
+            Math.abs(dxToPlayer) < 92 &&
+            dyToPlayer < 40 &&
+            p.x >= e.patrolMinX - 30 &&
+            p.x <= e.patrolMaxX + 30
+          ) {
+            e.facing = dxToPlayer >= 0 ? 1 : -1;
+            e.telegraphTimer = 0.28;
+            e.attackCooldown = 3.2;
+            this.audio.playEnemyTelegraph('sentinel');
+          } else {
+            const chasing = this.lockdownTimer > 0 && Math.abs(dxToPlayer) < 130 && dyToPlayer < 52;
+            if (chasing) {
+              e.facing = dxToPlayer >= 0 ? 1 : -1;
+            }
+            const spd = chasing ? 68 : e.elite ? 34 : 26;
+            e.vx = e.facing * spd;
+            e.x += e.vx * dt;
+          }
+        }
+
+        if (e.x <= e.patrolMinX) {
+          e.x = e.patrolMinX;
+          e.facing = 1;
+        } else if (e.x >= e.patrolMaxX) {
+          e.x = e.patrolMaxX;
+          e.facing = -1;
+        }
+      } else if (e.kind === 'glimmer_moth') {
+        // Glimmer Moth: hovers in figure-8 wave, telegraphs 380ms, then dives diagonally!
+        if (e.telegraphTimer > 0) {
+          e.telegraphTimer -= dt;
+          e.facing = dxToPlayer >= 0 ? 1 : -1;
+          e.y += Math.sin(this.worldTime * 18) * 14 * dt;
+          if (e.telegraphTimer <= 0) {
+            e.vx = e.facing * 116;
+            e.vy = 104;
+            e.chargeTimer = 0.44;
+            this.audio.playEnemyShoot('gargoyle');
+          }
+        } else if (e.chargeTimer > 0) {
+          e.chargeTimer -= dt;
+          e.x = Math.max(e.patrolMinX - 24, Math.min(e.patrolMaxX + 24, e.x + e.vx * dt));
+          e.y = Math.min(294, e.y + e.vy * dt);
+          if (Math.random() > 0.4) {
+            this.pushParticle({
+              x: e.x,
+              y: e.y,
+              vx: -e.vx * 0.15,
+              vy: -14,
+              life: 0.24,
+              maxLife: 0.24,
+              size: 2,
+              color: Math.random() > 0.5 ? '#fde68a' : '#f0abfc',
+              kind: 'spark',
+              gravity: 0,
+              windFactor: 0.2,
+            });
+          }
+        } else {
+          e.x += e.facing * 28 * dt;
+          if (e.x <= e.patrolMinX) {
+            e.x = e.patrolMinX;
+            e.facing = 1;
+          } else if (e.x >= e.patrolMaxX) {
+            e.x = e.patrolMaxX;
+            e.facing = -1;
+          }
+          const hoverY = e.baseY + Math.sin(this.worldTime * 3.8 + e.phase) * 9;
+          e.y += (hoverY - e.y) * Math.min(1, dt * 5);
+
+          if (
+            this.phase === 'PLAYING' &&
+            (e.attackCooldown ?? 0) <= 0 &&
+            Math.abs(dxToPlayer) < 118 &&
+            p.y > e.y - 8 &&
+            p.y - e.y < 120
+          ) {
+            e.facing = dxToPlayer >= 0 ? 1 : -1;
+            e.telegraphTimer = 0.38;
+            e.attackCooldown = 2.5;
+            this.audio.playEnemyTelegraph('gargoyle');
+          }
+        }
       } else {
         // Flying Dusk Bat
         e.x += e.facing * 36 * dt;
@@ -2559,6 +2929,20 @@ export class GameEngine {
         ) {
           hitWall = true;
           break;
+        }
+      }
+      if (!hitWall) {
+        for (const sh of this.storyShutters) {
+          if (sh.opened) continue;
+          if (
+            pr.x + pr.radius > sh.x &&
+            pr.x - pr.radius < sh.x + sh.w &&
+            pr.y + pr.radius > sh.y &&
+            pr.y - pr.radius < sh.y + sh.h
+          ) {
+            hitWall = true;
+            break;
+          }
         }
       }
 
@@ -2755,6 +3139,14 @@ export class GameEngine {
         }
       }
     }
+    for (const sh of this.storyShutters) {
+      if (sh.opened) continue;
+      if (p.x + hw > sh.x && p.x - hw < sh.x + sh.w) {
+        if (topY < sh.y + sh.h && botY > sh.y) {
+          return false;
+        }
+      }
+    }
     return true;
   }
 
@@ -2773,6 +3165,20 @@ export class GameEngine {
             p.vx = 0;
           } else if (p.vx < 0) {
             p.x = plat.x + plat.w + hw;
+            p.vx = 0;
+          }
+        }
+      }
+    }
+    for (const sh of this.storyShutters) {
+      if (sh.opened) continue;
+      if (p.y > sh.y + 1 && p.y - h < sh.y + sh.h - 1) {
+        if (p.x + hw > sh.x && p.x - hw < sh.x + sh.w) {
+          if (p.vx > 0) {
+            p.x = sh.x - hw;
+            p.vx = 0;
+          } else if (p.vx < 0) {
+            p.x = sh.x + sh.w + hw;
             p.vx = 0;
           }
         }
@@ -2884,7 +3290,7 @@ export class GameEngine {
           p.airJumpsLeft = 1;
           p.scaleX = 1.24;
           p.scaleY = 0.78;
-          this.damageEnemy(e, 1, p.x);
+          this.damageEnemy(e, 1, p.x, false, true);
           break;
         } else {
           this.damagePlayer(e.x);
@@ -3187,7 +3593,7 @@ export class GameEngine {
     const halfVisW = VIEW_WIDTH / 2 / z;
     const halfVisH = VIEW_HEIGHT / 2 / z;
     const minCamX = halfVisW - VIEW_WIDTH / 2;
-    const maxCamX = this.mode === 'story' ? Math.max(minCamX, HUB_MAX_X - VIEW_WIDTH / 2 - halfVisW) : Infinity;
+    const maxCamX = this.mode === 'story' ? Math.max(minCamX, this.storyRoomMaxX - VIEW_WIDTH / 2 - halfVisW) : Infinity;
     const minCamY = halfVisH - VIEW_HEIGHT / 2;
     const maxCamY = Math.max(minCamY, WORLD_HEIGHT - VIEW_HEIGHT / 2 - halfVisH);
 
@@ -3231,16 +3637,38 @@ export class GameEngine {
   private buildStoryRenderContext(): StoryRenderContext | undefined {
     if (this.mode !== 'story' || this.phase === 'TITLE_MENU') return undefined;
     const nearby = !this.activeDialog && !this.memoryWallOpen ? this.getNearbyInteractable() : null;
+    const loc = this.storyProgress.location;
+    const anchorX = loc === 'W1_R03' ? 348 : 164;
+    const anchorActive =
+      loc === 'W1_R03' ? this.storyProgress.w1R03AnchorActivated : this.storyProgress.anchorActivated;
+
     return {
       active: true,
+      location: loc,
       npcs: this.hubNpcs,
       trainingTargets: this.hubTargets,
+      scanBeams: this.storyScanBeams,
+      shutters: this.storyShutters,
+      interactables: this.hubInteractables,
+      collectedIds: [
+        ...this.storyProgress.w1ShardsCollected,
+        ...this.storyProgress.mapFragmentsFound,
+        ...(this.storyProgress.gotPipShard ? ['pip_lens_shard_pickup'] : []),
+      ],
+      flippedSwitches: this.storyProgress.w1SwitchesFlipped,
+      pipCompanion: {
+        active: this.storyProgress.pipHealed && loc !== 'HUB_01',
+        x: this.pipCompanionX,
+        y: this.pipCompanionY,
+      },
+      lockdownTimer: this.lockdownTimer,
+      stealthExposure: this.stealthExposure,
       memoryWallX: 462,
       memoryWallY: 304,
       memoryWallChecked: this.storyProgress.memoryWallChecked,
-      restingAnchorX: 164,
+      restingAnchorX: anchorX,
       restingAnchorY: 304,
-      anchorActivated: this.storyProgress.anchorActivated,
+      anchorActivated: anchorActive,
       northGateX: 892,
       northGateY: 304,
       prologReadyForGate: isPrologReadyForGate(this.storyProgress),
@@ -3250,9 +3678,11 @@ export class GameEngine {
             y:
               nearby.kind === 'memory_wall'
                 ? nearby.y - 96
-                : nearby.kind === 'north_gate'
+                : nearby.kind === 'north_gate' || nearby.kind === 'w1_r04_gate'
                   ? nearby.y - 104
-                  : nearby.y - 36,
+                  : nearby.kind === 'door_portal'
+                    ? nearby.y - 78
+                    : nearby.y - 36,
             label: nearby.label,
             keyHint: nearby.keyHint,
           }
@@ -3313,26 +3743,191 @@ export class GameEngine {
       return true;
     }
 
+    if (nearby.kind === 'npc_pip') {
+      if (!this.storyProgress.metPip) {
+        this.openDialog('pip_intro', buildPipIntroDialog(), 'mark_pip_met');
+      } else if (this.storyProgress.gotPipShard && !this.storyProgress.pipHealed) {
+        const res = healPipWithLensShard(this.storyProgress);
+        if (res.newlyHealed) {
+          this.storyProgress = res.progress;
+          this.saveStoryProgress();
+          const pipNpc = this.hubNpcs.find((n) => n.id === 'pip');
+          if (pipNpc) {
+            this.pipCompanionX = pipNpc.x;
+            this.pipCompanionY = pipNpc.y - 16;
+          }
+          this.hubNpcs = this.hubNpcs.filter((n) => n.id !== 'pip');
+          this.hubInteractables = this.hubInteractables.filter((item) => item.id !== 'npc_pip');
+          this.audio.playStoryChime();
+          this.spawnBurst(nearby.x, nearby.y - 18, 28, '#fde68a', 'spark');
+          this.spawnRing(nearby.x, nearby.y - 18, '#c084fc', 1.6);
+          this.spawnCombatText(nearby.x, nearby.y - 36, 'PIP PULIH! +15 KEPING', '#fde68a', 1.1);
+        }
+        this.openDialog('pip_heal', buildPipFollowUpDialog(true, false));
+      } else {
+        this.openDialog(
+          'pip_follow',
+          buildPipFollowUpDialog(this.storyProgress.gotPipShard, this.storyProgress.pipHealed)
+        );
+      }
+      return true;
+    }
+
     if (nearby.kind === 'memory_wall') {
       this.openMemoryWall();
       return true;
     }
 
+    if (nearby.kind === 'pip_lens_shard') {
+      const res = collectPipLensShard(this.storyProgress);
+      if (res.newlyCollected) {
+        this.storyProgress = res.progress;
+        this.saveStoryProgress();
+        const idx = this.hubInteractables.indexOf(nearby);
+        if (idx !== -1) this.hubInteractables.splice(idx, 1);
+        this.audio.playCrystalPickup();
+        this.spawnBurst(nearby.x, nearby.y - 14, 28, '#c084fc', 'spark');
+        this.spawnRing(nearby.x, nearby.y - 14, '#fde68a', 1.5);
+        this.spawnCombatText(nearby.x, nearby.y - 30, '+10 KEPING · LENS SHARD!', '#fde68a', 1.1);
+        this.openDialog('pip_lens_shard', buildLensShardPickupDialog());
+      }
+      return true;
+    }
+
+    if (nearby.kind === 'map_fragment') {
+      const res = collectMapFragment(this.storyProgress, nearby.id);
+      if (res.newlyCollected) {
+        this.storyProgress = res.progress;
+        this.saveStoryProgress();
+        const idx = this.hubInteractables.indexOf(nearby);
+        if (idx !== -1) this.hubInteractables.splice(idx, 1);
+        this.audio.playStoryChime();
+        this.spawnBurst(nearby.x, nearby.y - 14, 26, '#fde68a', 'spark');
+        this.spawnRing(nearby.x, nearby.y - 14, '#ede6f8', 1.5);
+        this.spawnCombatText(nearby.x, nearby.y - 30, 'PETA #1! +15 KEPING', '#fde68a', 1.05);
+        this.openDialog('map_fragment', buildMapFragmentDialog());
+      }
+      return true;
+    }
+
+    if (nearby.kind === 'facet_cache') {
+      const reward = nearby.shardReward ?? 5;
+      const res = collectSpireShard(this.storyProgress, nearby.id, reward);
+      if (res.newlyCollected) {
+        this.storyProgress = res.progress;
+        this.saveStoryProgress();
+        const idx = this.hubInteractables.indexOf(nearby);
+        if (idx !== -1) this.hubInteractables.splice(idx, 1);
+        this.audio.playFeatherCollect();
+        this.spawnBurst(nearby.x, nearby.y - 12, 20, '#fde68a', 'spark');
+        this.spawnRing(nearby.x, nearby.y - 12, '#c9a84c', 1.25);
+        this.spawnCombatText(nearby.x, nearby.y - 26, `+${reward} KEPING CAHAYA!`, '#fde68a', 1.0);
+        this.emitHud(true);
+      }
+      return true;
+    }
+
+    if (nearby.kind === 'echo_shrine') {
+      const echoId = nearby.echoId ?? '';
+      if (echoId) {
+        this.storyProgress = unlockEcho(this.storyProgress, echoId);
+        this.saveStoryProgress();
+      }
+      this.audio.playStoryChime();
+      this.spawnBurst(nearby.x, nearby.y - 20, 22, '#b99ae1', 'spark');
+      this.spawnRing(nearby.x, nearby.y - 20, '#fde68a', 1.35);
+      this.openDialog('echo_shrine', buildEchoShrineDialog(echoId));
+      return true;
+    }
+
+    if (nearby.kind === 'switch_plate') {
+      const switchId = nearby.switchId ?? nearby.id;
+      const res = flipSecuritySwitch(this.storyProgress, switchId);
+      if (res.newlyFlipped) {
+        this.storyProgress = res.progress;
+        this.saveStoryProgress();
+        for (const sh of this.storyShutters) {
+          if (sh.switchId === switchId) {
+            sh.opened = true;
+            this.spawnBurst(sh.x + sh.w / 2, sh.y + sh.h / 2, 22, '#67e8f9', 'spark');
+          }
+        }
+        nearby.label = 'Saklar Gerbang Aktif';
+        this.audio.playSwitchFlip();
+        this.triggerShake(2.2, 0.12);
+        this.spawnBurst(nearby.x, nearby.y - 8, 22, '#fde68a', 'spark');
+        this.spawnRing(nearby.x, nearby.y - 8, '#c9a84c', 1.4);
+        this.spawnCombatText(nearby.x, nearby.y - 26, 'GERBANG JERUJI TERBUKA!', '#67e8f9', 1.05);
+        this.emitHud(true);
+      } else {
+        this.audio.playDialogBlip('GATE');
+        this.spawnCombatText(nearby.x, nearby.y - 24, 'SUDAH AKTIF', '#b99ae1', 0.9);
+      }
+      return true;
+    }
+
+    if (nearby.kind === 'door_portal') {
+      if (nearby.lockedDuringLockdown && this.lockdownTimer > 0) {
+        this.audio.playCrystalEmpty();
+        this.spawnCombatText(nearby.x, nearby.y - 38, 'TERKUNCI SAAT LOCKDOWN!', '#fb7185', 1.0);
+        return true;
+      }
+      if (
+        nearby.requiresSwitchId &&
+        !this.storyProgress.w1SwitchesFlipped.includes(nearby.requiresSwitchId)
+      ) {
+        this.audio.playDialogBlip('GATE');
+        this.openDialog('locked_shutter', buildLockedShutterDialog());
+        return true;
+      }
+      if (nearby.requiresPipHealed && !this.storyProgress.pipHealed) {
+        this.audio.playDialogBlip('GATE');
+        this.openDialog('locked_guardhouse', buildLockedGuardhouseDoorDialog());
+        return true;
+      }
+      this.audio.playBiomeEnter();
+      this.loadStoryRoom(
+        nearby.targetLocation ?? 'HUB_01',
+        nearby.targetSpawnX,
+        nearby.targetSpawnY,
+        true
+      );
+      return true;
+    }
+
     if (nearby.kind === 'resting_anchor') {
-      const firstTime = !this.storyProgress.anchorActivated;
       this.hearts = MAX_HEARTS;
       this.player.crystalEnergy = MAX_CRYSTAL_ENERGY;
       this.player.crystalOverheated = false;
       this.player.spawnX = nearby.x;
       this.player.spawnY = nearby.y;
-      const anchorLantern = this.level.lanterns.find((l) => l.id === 801);
-      if (anchorLantern) anchorLantern.activated = true;
-      this.storyProgress = { ...this.storyProgress, anchorActivated: true };
-      this.saveStoryProgress();
-      this.audio.playLanternActivate();
-      this.spawnBurst(nearby.x, nearby.y - 18, 24, '#c9a84c', 'spark');
-      this.spawnRing(nearby.x, nearby.y - 18, '#ede6f8', 1.4);
-      this.openDialog('resting_anchor', buildRestingAnchorDialog(firstTime));
+
+      if (this.storyProgress.location === 'W1_R03') {
+        const res = activateGuardhouseAnchor(this.storyProgress);
+        this.storyProgress = res.progress;
+        for (const l of this.level.lanterns) {
+          l.activated = true;
+        }
+        nearby.label = 'Pulih & Simpan di Batu Simpan';
+        this.saveStoryProgress();
+        this.audio.playLanternActivate();
+        this.spawnBurst(nearby.x, nearby.y - 18, 28, '#c9a84c', 'spark');
+        this.spawnRing(nearby.x, nearby.y - 18, '#ede6f8', 1.5);
+        if (res.firstTime) {
+          this.spawnCombatText(nearby.x, nearby.y - 36, 'ANCHOR AKTIF! +20 KEPING', '#fde68a', 1.1);
+        }
+        this.openDialog('resting_anchor', buildRestingAnchorDialog(res.firstTime, true));
+      } else {
+        const firstTime = !this.storyProgress.anchorActivated;
+        const anchorLantern = this.level.lanterns.find((l) => l.id === 801);
+        if (anchorLantern) anchorLantern.activated = true;
+        this.storyProgress = { ...this.storyProgress, anchorActivated: true };
+        this.saveStoryProgress();
+        this.audio.playLanternActivate();
+        this.spawnBurst(nearby.x, nearby.y - 18, 24, '#c9a84c', 'spark');
+        this.spawnRing(nearby.x, nearby.y - 18, '#ede6f8', 1.4);
+        this.openDialog('resting_anchor', buildRestingAnchorDialog(firstTime, false));
+      }
       return true;
     }
 
@@ -3350,7 +3945,25 @@ export class GameEngine {
       } else {
         this.audio.playDialogBlip('GATE');
       }
-      this.openDialog('north_gate', buildNorthGateDialog(ready, missing));
+      this.openDialog(
+        'north_gate',
+        buildNorthGateDialog(ready, missing, this.storyProgress.enteredSpire)
+      );
+      return true;
+    }
+
+    if (nearby.kind === 'w1_r04_gate') {
+      const ready = this.storyProgress.w1R03AnchorActivated;
+      if (ready) {
+        this.storyProgress = { ...this.storyProgress, w1R04Previewed: true };
+        this.saveStoryProgress();
+        this.audio.playBiomeEnter();
+        this.spawnBurst(nearby.x, nearby.y - 38, 30, '#c9a84c', 'spark');
+        this.spawnRing(nearby.x, nearby.y - 38, '#ede6f8', 1.6);
+      } else {
+        this.audio.playDialogBlip('GATE');
+      }
+      this.openDialog('w1_r04_gate', buildW1R04GateDialog(ready));
       return true;
     }
 
@@ -3362,11 +3975,11 @@ export class GameEngine {
     if (!dlg || dlg.awaitingChoice) return;
 
     const currentLine = dlg.lines[dlg.lineIndex];
-    // For branched Timo intro lines, jumping to end completes dialog cleanly
-    const isTimoBranchEnd = dlg.id === 'timo_intro' && dlg.lineIndex >= 2;
+    // For branched Timo/Pip intro lines, jumping to end completes dialog cleanly
+    const isBranchEnd = (dlg.id === 'timo_intro' || dlg.id === 'pip_intro') && dlg.lineIndex >= 2;
     const nextIdx = dlg.lineIndex + 1;
 
-    if (isTimoBranchEnd || nextIdx >= dlg.lines.length) {
+    if (isBranchEnd || nextIdx >= dlg.lines.length) {
       const effect = dlg.onCompleteEffect;
       this.activeDialog = null;
       if (effect === 'mark_woke_up') {
@@ -3375,6 +3988,16 @@ export class GameEngine {
       } else if (effect === 'mark_timo_met' && !this.storyProgress.metTimo) {
         this.storyProgress = { ...this.storyProgress, metTimo: true };
         this.saveStoryProgress();
+      } else if (effect === 'mark_pip_met' && !this.storyProgress.metPip) {
+        this.storyProgress = { ...this.storyProgress, metPip: true };
+        this.saveStoryProgress();
+      } else if (effect === 'mark_w1_entry_seen' && !this.storyProgress.w1EntrySeen) {
+        this.storyProgress = { ...this.storyProgress, w1EntrySeen: true };
+        this.saveStoryProgress();
+      } else if (effect === 'enter_w1_r01') {
+        this.audio.playBiomeEnter();
+        this.loadStoryRoom('W1_R01', 98, 304, true);
+        return;
       }
       this.audio.playDialogBlip(currentLine.speaker);
       this.emitHud(true);
@@ -3398,12 +4021,28 @@ export class GameEngine {
     const picked = current.choices?.find((c) => c.id === choiceId);
     if (!picked) return;
 
+    if (picked.effect === 'enter_w1_r01') {
+      this.activeDialog = null;
+      this.audio.playBiomeEnter();
+      this.loadStoryRoom('W1_R01', 98, 304, true);
+      return;
+    }
+
     if (picked.effect === 'timo_gift_shards' || picked.effect === 'timo_guide_atrium') {
       const prevShards = this.storyProgress.facetShards;
       this.storyProgress = applyTimoChoice(this.storyProgress, choiceId);
       this.saveStoryProgress();
       if (this.storyProgress.facetShards > prevShards) {
         this.spawnCombatText(this.player.x, this.player.y - 36, '+15 KEPING CAHAYA!', '#fde68a', 1.1);
+        this.spawnBurst(this.player.x, this.player.y - 20, 22, '#c9a84c', 'spark');
+      }
+      this.audio.playStoryChime();
+    } else if (picked.effect === 'pip_tactical_choice' || picked.effect === 'pip_brave_choice') {
+      const prevShards = this.storyProgress.facetShards;
+      this.storyProgress = applyPipChoice(this.storyProgress, choiceId);
+      this.saveStoryProgress();
+      if (this.storyProgress.facetShards > prevShards) {
+        this.spawnCombatText(this.player.x, this.player.y - 36, '+10 KEPING CAHAYA!', '#fde68a', 1.1);
         this.spawnBurst(this.player.x, this.player.y - 20, 22, '#c9a84c', 'spark');
       }
       this.audio.playStoryChime();
@@ -3430,7 +4069,9 @@ export class GameEngine {
     if (!this.storyProgress.memoryWallChecked) {
       this.storyProgress = markMemoryWallChecked(this.storyProgress);
       this.saveStoryProgress();
-      this.spawnBurst(462, 266, 22, '#b99ae1', 'spark');
+      if (this.storyProgress.location === 'HUB_01') {
+        this.spawnBurst(462, 266, 22, '#b99ae1', 'spark');
+      }
     }
     this.audio.playStoryChime();
     this.emitHud(true);
@@ -3516,7 +4157,7 @@ export class GameEngine {
     const nearby = this.getNearbyInteractable();
     const storySig =
       this.mode === 'story' || this.phase === 'TITLE_MENU'
-        ? `${this.mode}|${this.hasSavedStory}|${this.storyProgress.metTimo}|${this.storyProgress.memoryWallChecked}|${this.storyProgress.movedLeftOrRight}|${this.storyProgress.jumpedOrGlided}|${this.storyProgress.dashed}|${this.storyProgress.crystalTargetIdsHit.length}|${this.storyProgress.anchorActivated}|${this.storyProgress.gatePreviewed}|${this.storyProgress.facetShards}|${this.memoryWallOpen}|${nearby?.id ?? ''}|${this.activeDialog?.id ?? ''}:${this.activeDialog?.lineIndex ?? -1}:${this.activeDialog?.awaitingChoice ?? false}`
+        ? `${this.mode}|${this.hasSavedStory}|${this.storyProgress.location}|${this.storyProgress.metTimo}|${this.storyProgress.memoryWallChecked}|${this.storyProgress.movedLeftOrRight}|${this.storyProgress.jumpedOrGlided}|${this.storyProgress.dashed}|${this.storyProgress.crystalTargetIdsHit.length}|${this.storyProgress.anchorActivated}|${this.storyProgress.gatePreviewed}|${this.storyProgress.enteredSpire}|${this.storyProgress.metPip}|${this.storyProgress.gotPipShard}|${this.storyProgress.pipHealed}|${this.storyProgress.w1R03AnchorActivated}|${this.storyProgress.w1R04Previewed}|${this.storyProgress.w1SwitchesFlipped.length}|${this.storyProgress.w1ShardsCollected.length}|${this.storyProgress.mapFragmentsFound.length}|${this.storyProgress.facetShards}|${Math.round(this.stealthExposure * 20)}|${Math.ceil(this.lockdownTimer * 5)}|${this.memoryWallOpen}|${nearby?.id ?? ''}|${this.activeDialog?.id ?? ''}:${this.activeDialog?.lineIndex ?? -1}:${this.activeDialog?.awaitingChoice ?? false}`
         : this.mode;
 
     const key = `${this.phase}|${p.action}|${p.grounded}|${p.airJumpsLeft}|${dashReady}|${Math.round(
@@ -3566,11 +4207,16 @@ export class GameEngine {
       mode: this.mode,
       story: {
         mode: this.mode,
-        locationName: HUB_LOCATION_NAME,
+        location: this.storyProgress.location,
+        locationName: getStoryLocationName(this.storyProgress.location),
         facetShards: this.storyProgress.facetShards,
         activeObjective: getActiveObjectiveText(this.storyProgress),
         checklist: getPrologChecklist(this.storyProgress),
         prologComplete: isPrologReadyForGate(this.storyProgress),
+        pipCompanionActive: this.storyProgress.pipHealed && this.storyProgress.location !== 'HUB_01',
+        stealthExposure: this.stealthExposure,
+        lockdownRemaining: this.lockdownTimer,
+        hasScanBeamsInRoom: this.storyScanBeams.length > 0,
         nearbyPrompt: nearby
           ? { id: nearby.id, kind: nearby.kind, label: nearby.label }
           : null,

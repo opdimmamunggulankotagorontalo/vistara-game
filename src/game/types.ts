@@ -21,7 +21,9 @@ export type EnemyKind =
   | 'wraith'
   | 'gargoyle'
   | 'arachnid'
-  | 'bell';
+  | 'bell'
+  | 'watchling'
+  | 'glimmer_moth';
 
 export type ActionState =
   | 'idle'

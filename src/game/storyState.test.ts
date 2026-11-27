@@ -137,3 +137,32 @@ test('HUB_01 world geometry keeps spawn grounded, bounded, and free of enemies/h
     assert.ok(t.x > HUB_MIN_X && t.x < HUB_MAX_X, `${t.id} out of bounds`);
   }
 });
+
+test('Sub-Area 1 progression updates checklist, Pip choice, Lens Shard, and W1_R03 respawn save', () => {
+  let p = createInitialStoryProgress();
+  p.enteredSpire = true;
+  p.location = 'W1_R01';
+
+  // Checklist switches to Sub-Area 1 objectives
+  const spireList = getPrologChecklist(p);
+  assert.ok(spireList.some((item) => item.id === 'meet_pip'));
+  assert.ok(spireList.some((item) => item.id === 'w1_anchor'));
+  assert.match(getActiveObjectiveText(p), /Pip/i);
+
+  // Backwards-compatible parseStorySave preserves W1_R01..W1_R03 locations & flags
+  p.metPip = true;
+  p.gotPipShard = true;
+  p.pipHealed = true;
+  p.w1R03AnchorActivated = true;
+  p.respawnLocation = 'W1_R03';
+  p.location = 'W1_R03';
+  p.mapFragmentsFound = ['w1_map_frag_1'];
+
+  const restored = parseStorySave(serializeStorySave(p));
+  assert.ok(restored);
+  assert.equal(restored.location, 'W1_R03');
+  assert.equal(restored.respawnLocation, 'W1_R03');
+  assert.equal(restored.pipHealed, true);
+  assert.equal(restored.w1R03AnchorActivated, true);
+  assert.deepEqual(restored.mapFragmentsFound, ['w1_map_frag_1']);
+});

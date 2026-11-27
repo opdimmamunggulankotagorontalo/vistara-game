@@ -1,16 +1,24 @@
-import { TOTAL_TRAINING_TARGETS } from './storyData';
+import { STORY_LOCATION_NAMES, TOTAL_TRAINING_TARGETS } from './storyData';
 import {
   DialogChoice,
   PrologChecklistItem,
+  StoryLocationId,
   StoryProgress,
 } from './storyTypes';
 
 export const STORY_SAVE_KEY = 'vistara_story_save_v1';
 
+const VALID_LOCATIONS = new Set<StoryLocationId>(['HUB_01', 'W1_R01', 'W1_R02', 'W1_R03']);
+
+export function getStoryLocationName(location: StoryLocationId): string {
+  return STORY_LOCATION_NAMES[location] ?? STORY_LOCATION_NAMES.HUB_01;
+}
+
 export function createInitialStoryProgress(): StoryProgress {
   return {
     schemaVersion: 1,
     location: 'HUB_01',
+    respawnLocation: 'HUB_01',
     wokeUp: false,
     metTimo: false,
     timoChoice: null,
@@ -21,6 +29,18 @@ export function createInitialStoryProgress(): StoryProgress {
     crystalTargetIdsHit: [],
     anchorActivated: false,
     gatePreviewed: false,
+    enteredSpire: false,
+    w1EntrySeen: false,
+    metPip: false,
+    pipChoice: null,
+    gotPipShard: false,
+    pipHealed: false,
+    w1R03AnchorActivated: false,
+    w1R04Previewed: false,
+    w1SwitchesFlipped: [],
+    w1ShardsCollected: [],
+    mapFragmentsFound: [],
+    lockdownsTriggered: 0,
     facetShards: 0,
     echoesUnlocked: ['echo_first_light'],
     savedAtIso: null,
@@ -57,6 +77,27 @@ export function applyTimoChoice(
   return next;
 }
 
+export function applyPipChoice(
+  progress: StoryProgress,
+  choice: DialogChoice['id']
+): StoryProgress {
+  const alreadyMet = progress.metPip;
+  let next: StoryProgress = {
+    ...progress,
+    metPip: true,
+    pipChoice: progress.pipChoice ?? choice,
+  };
+  if (choice === 'A') {
+    next = unlockEcho(next, 'echo_pip_protocol');
+  } else if (!alreadyMet && choice === 'B') {
+    next = {
+      ...next,
+      facetShards: next.facetShards + 10,
+    };
+  }
+  return next;
+}
+
 export function markMemoryWallChecked(progress: StoryProgress): StoryProgress {
   let next: StoryProgress = {
     ...progress,
@@ -87,6 +128,108 @@ export function markTrainingTargetHit(
   return { progress: next, newlyHit: true, justCompletedAll };
 }
 
+export function collectPipLensShard(progress: StoryProgress): {
+  progress: StoryProgress;
+  newlyCollected: boolean;
+} {
+  if (progress.gotPipShard) {
+    return { progress, newlyCollected: false };
+  }
+  return {
+    progress: {
+      ...progress,
+      gotPipShard: true,
+      facetShards: progress.facetShards + 10,
+    },
+    newlyCollected: true,
+  };
+}
+
+export function healPipWithLensShard(progress: StoryProgress): {
+  progress: StoryProgress;
+  newlyHealed: boolean;
+} {
+  if (!progress.gotPipShard || progress.pipHealed) {
+    return { progress, newlyHealed: false };
+  }
+  let next: StoryProgress = {
+    ...progress,
+    metPip: true,
+    pipHealed: true,
+    facetShards: progress.facetShards + 15,
+  };
+  next = unlockEcho(next, 'echo_pip_protocol');
+  return { progress: next, newlyHealed: true };
+}
+
+export function activateGuardhouseAnchor(progress: StoryProgress): {
+  progress: StoryProgress;
+  firstTime: boolean;
+} {
+  const firstTime = !progress.w1R03AnchorActivated;
+  let next: StoryProgress = {
+    ...progress,
+    w1R03AnchorActivated: true,
+    respawnLocation: 'W1_R03',
+    facetShards: progress.facetShards + (firstTime ? 20 : 0),
+  };
+  if (firstTime) {
+    next = unlockEcho(next, 'echo_pip_protocol');
+  }
+  return { progress: next, firstTime };
+}
+
+export function collectSpireShard(
+  progress: StoryProgress,
+  shardId: string,
+  amount = 5
+): { progress: StoryProgress; newlyCollected: boolean } {
+  if (progress.w1ShardsCollected.includes(shardId)) {
+    return { progress, newlyCollected: false };
+  }
+  return {
+    progress: {
+      ...progress,
+      w1ShardsCollected: [...progress.w1ShardsCollected, shardId],
+      facetShards: progress.facetShards + amount,
+    },
+    newlyCollected: true,
+  };
+}
+
+export function collectMapFragment(
+  progress: StoryProgress,
+  fragmentId: string
+): { progress: StoryProgress; newlyCollected: boolean } {
+  if (progress.mapFragmentsFound.includes(fragmentId)) {
+    return { progress, newlyCollected: false };
+  }
+  return {
+    progress: {
+      ...progress,
+      mapFragmentsFound: [...progress.mapFragmentsFound, fragmentId],
+      facetShards: progress.facetShards + 15,
+    },
+    newlyCollected: true,
+  };
+}
+
+export function flipSecuritySwitch(
+  progress: StoryProgress,
+  switchId: string
+): { progress: StoryProgress; newlyFlipped: boolean } {
+  if (progress.w1SwitchesFlipped.includes(switchId)) {
+    return { progress, newlyFlipped: false };
+  }
+  return {
+    progress: {
+      ...progress,
+      w1SwitchesFlipped: [...progress.w1SwitchesFlipped, switchId],
+    },
+    newlyFlipped: true,
+  };
+}
+
 export function isMovementMastered(progress: StoryProgress): boolean {
   return progress.movedLeftOrRight && progress.jumpedOrGlided && progress.dashed;
 }
@@ -113,6 +256,44 @@ export function isPrologReadyForGate(progress: StoryProgress): boolean {
 }
 
 export function getPrologChecklist(progress: StoryProgress): PrologChecklistItem[] {
+  if (progress.enteredSpire || progress.location !== 'HUB_01') {
+    return [
+      {
+        id: 'meet_pip',
+        label: 'Temui Pip di balik pilar (W1_R01)',
+        done: progress.metPip,
+        detail: progress.metPip ? 'Selesai' : 'Gerbang Luar',
+      },
+      {
+        id: 'get_shard',
+        label: "Ambil Pip's Lens Shard (W1_R02)",
+        done: progress.gotPipShard,
+        detail: progress.gotPipShard ? 'Didapat' : 'Lorong Sorot',
+      },
+      {
+        id: 'heal_pip',
+        label: 'Pulihkan sayap Pip (W1_R01)',
+        done: progress.pipHealed,
+        detail: progress.pipHealed ? 'Aktif' : progress.gotPipShard ? 'Kembali ke Pip' : 'Terkunci',
+      },
+      {
+        id: 'w1_anchor',
+        label: 'Nyalakan Batu Simpan (W1_R03)',
+        done: progress.w1R03AnchorActivated,
+        detail: progress.w1R03AnchorActivated ? 'Aktif' : 'Pos Penjaga',
+      },
+      {
+        id: 'w1_secrets',
+        label: 'Peta Timo #1 & Gema Ingatan',
+        done:
+          progress.mapFragmentsFound.includes('w1_map_frag_1') &&
+          progress.echoesUnlocked.includes('echo_watcher_day_one') &&
+          progress.echoesUnlocked.includes('echo_watcher_disconnected'),
+        detail: `${progress.mapFragmentsFound.length}/1 Peta`,
+      },
+    ];
+  }
+
   const moveStepsDone =
     (progress.movedLeftOrRight ? 1 : 0) +
     (progress.jumpedOrGlided ? 1 : 0) +
@@ -153,26 +334,39 @@ export function getPrologChecklist(progress: StoryProgress): PrologChecklistItem
 }
 
 export function getActiveObjectiveText(progress: StoryProgress): string {
-  if (!progress.metTimo) {
-    return 'Jalan ke kanan, dekati Timo & tekan [E] untuk kenalan.';
+  if (!progress.enteredSpire && progress.location === 'HUB_01') {
+    if (!progress.metTimo) {
+      return 'Jalan ke kanan, dekati Timo & tekan [E] untuk kenalan.';
+    }
+    if (!progress.memoryWallChecked) {
+      return 'Cek Dinding Sejarah di tengah ruangan [E] untuk lihat peta 5 wilayah.';
+    }
+    if (!isMovementMastered(progress)) {
+      const hints: string[] = [];
+      if (!progress.movedLeftOrRight) hints.push('Jalan [A/D]');
+      if (!progress.jumpedOrGlided) hints.push('Lompat/Terbang [Space]');
+      if (!progress.dashed) hints.push('Lari Cepat [Shift]');
+      return `Latihan Gerak: coba ${hints.join(', ')}.`;
+    }
+    if (!isCrystalPracticeDone(progress)) {
+      return `Tekan [Q] untuk mode Lempar Kristal, lalu tembak 3 bola target [F / Klik Kiri] (${progress.crystalTargetIdsHit.length}/${TOTAL_TRAINING_TARGETS}).`;
+    }
+    return 'Semua siap! Pergi ke Gerbang Utara di ujung kanan & tekan [E] untuk masuk Menara Penjaga.';
   }
-  if (!progress.memoryWallChecked) {
-    return 'Cek Dinding Sejarah di tengah ruangan [E] untuk lihat peta 5 wilayah.';
+
+  if (!progress.metPip) {
+    return 'Sembunyi di balik pilar batu [S] dan temui Pip di W1_R01 [E].';
   }
-  if (!isMovementMastered(progress)) {
-    const hints: string[] = [];
-    if (!progress.movedLeftOrRight) hints.push('Jalan [A/D]');
-    if (!progress.jumpedOrGlided) hints.push('Lompat/Terbang [Space]');
-    if (!progress.dashed) hints.push('Lari Cepat [Shift]');
-    return `Latihan Gerak: coba ${hints.join(', ')}.`;
+  if (!progress.gotPipShard) {
+    return "Masuk ke Lorong Sorot (W1_R02) di kanan, lewati sorot lampu & ambil Pip's Lens Shard.";
   }
-  if (!isCrystalPracticeDone(progress)) {
-    return `Tekan [Q] untuk mode Lempar Kristal, lalu tembak 3 bola target [F / Klik Kiri] (${progress.crystalTargetIdsHit.length}/${TOTAL_TRAINING_TARGETS}).`;
+  if (!progress.pipHealed) {
+    return "Bawa Pip's Lens Shard kembali ke Pip di W1_R01 [E] untuk pulihkan sayapnya!";
   }
-  if (!progress.gatePreviewed) {
-    return 'Semua siap! Pergi ke Gerbang Utara di ujung paling kanan & tekan [E].';
+  if (!progress.w1R03AnchorActivated) {
+    return 'Lanjut lewat pintu timur W1_R02 ke Pos Penjaga (W1_R03) & nyalakan Batu Simpan pertama [E]!';
   }
-  return 'Misi awal selesai! Gerbang menuju Bab 1: Menara Penjaga siap dibuka.';
+  return 'Anchor W1_R03 aktif! Cek gerbang Sayap Kiri (W1_R04) di ujung kanan atau cari rahasia menara.';
 }
 
 export function serializeStorySave(progress: StoryProgress): string {
@@ -191,9 +385,22 @@ export function parseStorySave(raw: string | null): StoryProgress | null {
       return null;
     }
     const base = createInitialStoryProgress();
+    const loc: StoryLocationId =
+      typeof parsed.location === 'string' && VALID_LOCATIONS.has(parsed.location as StoryLocationId)
+        ? (parsed.location as StoryLocationId)
+        : 'HUB_01';
+    const respawnLoc: StoryLocationId =
+      typeof parsed.respawnLocation === 'string' &&
+      VALID_LOCATIONS.has(parsed.respawnLocation as StoryLocationId)
+        ? (parsed.respawnLocation as StoryLocationId)
+        : parsed.w1R03AnchorActivated
+          ? 'W1_R03'
+          : 'HUB_01';
+
     return {
       ...base,
-      location: parsed.location === 'HUB_01' ? 'HUB_01' : 'HUB_01',
+      location: loc,
+      respawnLocation: respawnLoc,
       wokeUp: Boolean(parsed.wokeUp),
       metTimo: Boolean(parsed.metTimo),
       timoChoice: parsed.timoChoice === 'A' || parsed.timoChoice === 'B' ? parsed.timoChoice : null,
@@ -206,6 +413,27 @@ export function parseStorySave(raw: string | null): StoryProgress | null {
         : [],
       anchorActivated: Boolean(parsed.anchorActivated),
       gatePreviewed: Boolean(parsed.gatePreviewed),
+      enteredSpire: Boolean(parsed.enteredSpire) || loc !== 'HUB_01',
+      w1EntrySeen: Boolean(parsed.w1EntrySeen),
+      metPip: Boolean(parsed.metPip),
+      pipChoice: parsed.pipChoice === 'A' || parsed.pipChoice === 'B' ? parsed.pipChoice : null,
+      gotPipShard: Boolean(parsed.gotPipShard),
+      pipHealed: Boolean(parsed.pipHealed),
+      w1R03AnchorActivated: Boolean(parsed.w1R03AnchorActivated),
+      w1R04Previewed: Boolean(parsed.w1R04Previewed),
+      w1SwitchesFlipped: Array.isArray(parsed.w1SwitchesFlipped)
+        ? parsed.w1SwitchesFlipped.filter((id): id is string => typeof id === 'string')
+        : [],
+      w1ShardsCollected: Array.isArray(parsed.w1ShardsCollected)
+        ? parsed.w1ShardsCollected.filter((id): id is string => typeof id === 'string')
+        : [],
+      mapFragmentsFound: Array.isArray(parsed.mapFragmentsFound)
+        ? parsed.mapFragmentsFound.filter((id): id is string => typeof id === 'string')
+        : [],
+      lockdownsTriggered:
+        typeof parsed.lockdownsTriggered === 'number' && Number.isFinite(parsed.lockdownsTriggered)
+          ? Math.max(0, Math.floor(parsed.lockdownsTriggered))
+          : 0,
       facetShards:
         typeof parsed.facetShards === 'number' && Number.isFinite(parsed.facetShards) && parsed.facetShards >= 0
           ? Math.floor(parsed.facetShards)

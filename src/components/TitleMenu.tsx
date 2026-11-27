@@ -1,9 +1,14 @@
 import { BookOpen, Compass, RotateCcw, Sparkles } from 'lucide-react';
+import { StoryLocationId } from '../game/storyTypes';
 
 interface TitleMenuProps {
   hasSavedStory: boolean;
   savedShards: number;
   prologComplete: boolean;
+  savedLocation: StoryLocationId;
+  enteredSpire: boolean;
+  pipHealed: boolean;
+  w1R03AnchorActivated: boolean;
   bestDistanceMeters: number;
   onStartStory: (continueExisting: boolean) => void;
   onStartEndless: () => void;
@@ -13,10 +18,35 @@ export function TitleMenu({
   hasSavedStory,
   savedShards,
   prologComplete,
+  savedLocation,
+  enteredSpire,
+  pipHealed,
+  w1R03AnchorActivated,
   bestDistanceMeters,
   onStartStory,
   onStartEndless,
 }: TitleMenuProps) {
+  const inSpire = hasSavedStory && (enteredSpire || savedLocation !== 'HUB_01');
+  const storyDescription = inSpire
+    ? 'Bab 1 · Menara Penjaga — Menyelinap di bawah sorot pengintai, bantu Pip & nyalakan Batu Simpan.'
+    : 'Misi Awal · Bangun di Aula Cahaya, ngobrol sama Timo, baca peta & latihan tembak kristal.';
+  const storyCtaLabel = hasSavedStory
+    ? inSpire
+      ? 'Lanjut Menara'
+      : prologComplete
+        ? 'Lanjut Aula'
+        : 'Lanjut Cerita'
+    : 'Mulai Cerita';
+  const savedStatusLabel = inSpire
+    ? w1R03AnchorActivated
+      ? `Pos Penjaga (${savedLocation}) · Anchor Aktif`
+      : pipHealed
+        ? `Menara (${savedLocation}) · Pip Aktif`
+        : `Bab 1 (${savedLocation}) · Menara Penjaga`
+    : prologComplete
+      ? 'Siap ke Bab 1'
+      : 'Misi Awal Aktif';
+
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-between py-[5%] px-6 bg-gradient-to-b from-[#0F0A1E]/80 via-[#0F0A1E]/25 to-[#0F0A1E]/88">
       {/* VISTARA / TARA SVG Emblem */}
@@ -99,7 +129,7 @@ export function TitleMenu({
                   <span>MODE CERITA</span>
                 </div>
                 <p className="text-[11px] text-[#EDE6F8]/85 mt-1 leading-snug">
-                  Misi Awal · Bangun di Aula Cahaya, ngobrol sama Timo, baca peta &amp; latihan tembak kristal.
+                  {storyDescription}
                 </p>
               </div>
             </div>
@@ -115,11 +145,7 @@ export function TitleMenu({
                 className="flex-1 min-h-[42px] px-4 py-2 bg-[#6B3FA0] hover:bg-[#845CBC] active:translate-y-0.5 text-[#F5F0FC] font-pixel text-xs tracking-wider border border-[#EDE6F8] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#C9A84C]" />
-                {hasSavedStory
-                  ? prologComplete
-                    ? 'Lanjut Aula'
-                    : 'Lanjut Cerita'
-                  : 'Mulai Cerita'}
+                {storyCtaLabel}
               </button>
 
               {hasSavedStory && (
@@ -140,7 +166,7 @@ export function TitleMenu({
 
             {hasSavedStory && (
               <div className="text-[10px] font-mono-num text-[#C9A84C]">
-                Tersimpan · {savedShards} Keping Cahaya · {prologComplete ? 'Siap ke Bab 1' : 'Misi Awal Aktif'}
+                Tersimpan · {savedShards} Keping Cahaya · {savedStatusLabel}
               </div>
             )}
           </div>

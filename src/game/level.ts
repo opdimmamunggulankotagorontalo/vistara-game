@@ -325,6 +325,8 @@ function appendNextChunk(level: SanctuaryLevel): void {
       wraith: 4,
       gargoyle: 4,
       bell: 5,
+      watchling: 3,
+      glimmer_moth: 2,
     };
     const sizeMap: Record<EnemyKind, { w: number; h: number }> = {
       slime: { w: 16, h: 14 },
@@ -334,6 +336,8 @@ function appendNextChunk(level: SanctuaryLevel): void {
       wraith: { w: 18, h: 26 },
       gargoyle: { w: 20, h: 20 },
       bell: { w: 20, h: 22 },
+      watchling: { w: 16, h: 22 },
+      glimmer_moth: { w: 16, h: 14 },
     };
     const hp = baseHpMap[kind] + bonusHp;
     const sz = sizeMap[kind];
