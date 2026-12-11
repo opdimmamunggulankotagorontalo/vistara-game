@@ -658,6 +658,16 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
 export async function loadTaraSprites(): Promise<ExtractedSprites> {
   try {
     const [runImg, swordImg, crystalImg] = await Promise.all([
@@ -673,6 +683,7 @@ export async function loadTaraSprites(): Promise<ExtractedSprites> {
         const [x0, x1] = COL_BOUNDS[c];
         frames.push(extractCellFrame(runImg, x0, y0, x1, y1));
       }
+      await yieldToMain();
     }
 
     const swordFrames: HTMLCanvasElement[] = [];
@@ -684,6 +695,7 @@ export async function loadTaraSprites(): Promise<ExtractedSprites> {
           const [x0, x1] = SWORD_COL_BOUNDS[c];
           swordFrames.push(extractSwordCellFrame(swordImg, x0, y0, x1, y1, margin));
         }
+        await yieldToMain();
       }
     }
 
@@ -709,21 +721,27 @@ export async function loadTaraSprites(): Promise<ExtractedSprites> {
             );
           }
         }
+        await yieldToMain();
       }
     }
 
+    const tintedDashFrames = frames.map((f) => createTintedFrame(f, 'rgba(176, 148, 255, 0.8)'));
+    const whiteFlashFrames = frames.map((f) => createTintedFrame(f, 'rgba(255, 235, 240, 0.95)'));
+    const whiteFlashSwordFrames = swordFrames.map((f) =>
+      createTintedFrame(f, 'rgba(255, 235, 240, 0.95)')
+    );
+    const whiteFlashCrystalFrames = crystalFrames.map((f) =>
+      createTintedFrame(f, 'rgba(255, 235, 240, 0.95)')
+    );
+
     return {
       frames,
-      tintedDashFrames: frames.map((f) => createTintedFrame(f, 'rgba(176, 148, 255, 0.8)')),
-      whiteFlashFrames: frames.map((f) => createTintedFrame(f, 'rgba(255, 235, 240, 0.95)')),
+      tintedDashFrames,
+      whiteFlashFrames,
       swordFrames,
-      whiteFlashSwordFrames: swordFrames.map((f) =>
-        createTintedFrame(f, 'rgba(255, 235, 240, 0.95)')
-      ),
+      whiteFlashSwordFrames,
       crystalFrames,
-      whiteFlashCrystalFrames: crystalFrames.map((f) =>
-        createTintedFrame(f, 'rgba(255, 235, 240, 0.95)')
-      ),
+      whiteFlashCrystalFrames,
       crystalVfxFrames,
       loadedFromSheet: true,
     };

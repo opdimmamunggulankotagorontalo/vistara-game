@@ -70,13 +70,13 @@ function formatTime(totalSeconds: number): string {
 function useViewportLayout() {
   const [layout, setLayout] = useState(() => {
     if (typeof window === 'undefined') {
-      return { isPortraitMobile: false, showTouchControls: false };
+      return { isPortraitLayout: false, showTouchControls: false };
     }
     const width = window.innerWidth;
     const height = window.innerHeight;
     const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
     return {
-      isPortraitMobile: width < 768 && height > width,
+      isPortraitLayout: height > width && width < 900,
       showTouchControls: coarse || width < 768,
     };
   });
@@ -86,12 +86,12 @@ function useViewportLayout() {
       const width = window.innerWidth;
       const height = window.innerHeight;
       const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-      const nextPortrait = width < 768 && height > width;
+      const nextPortrait = height > width && width < 900;
       const nextTouch = coarse || width < 768;
       setLayout((prev) =>
-        prev.isPortraitMobile === nextPortrait && prev.showTouchControls === nextTouch
+        prev.isPortraitLayout === nextPortrait && prev.showTouchControls === nextTouch
           ? prev
-          : { isPortraitMobile: nextPortrait, showTouchControls: nextTouch }
+          : { isPortraitLayout: nextPortrait, showTouchControls: nextTouch }
       );
     };
 
@@ -112,9 +112,11 @@ function useViewportLayout() {
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const resumeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const playAgainBtnRef = useRef<HTMLButtonElement | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [portraitMissionOpen, setPortraitMissionOpen] = useState(false);
-  const { isPortraitMobile, showTouchControls } = useViewportLayout();
+  const { isPortraitLayout, showTouchControls } = useViewportLayout();
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -160,6 +162,15 @@ export default function App() {
       setPortraitMissionOpen(false);
     }
   }, [hud.phase, hud.story?.activeDialog, hud.story?.memoryWallOpen]);
+
+  // Focus primary modal action when Pause or Game Over opens for keyboard accessibility
+  useEffect(() => {
+    if (hud.phase === 'PAUSED') {
+      resumeBtnRef.current?.focus();
+    } else if (hud.phase === 'GAME_OVER') {
+      playAgainBtnRef.current?.focus();
+    }
+  }, [hud.phase]);
 
   const handleStartStory = useCallback((continueExisting: boolean) => {
     engineRef.current?.startStoryMode(continueExisting);
@@ -209,7 +220,19 @@ export default function App() {
     engineRef.current?.interact();
   }, []);
 
-  const isPortraitPlaying = isPortraitMobile && hud.phase === 'PLAYING';
+  const handleVirtualInput = useCallback((patch: Parameters<GameEngine['setVirtualInput']>[0]) => {
+    engineRef.current?.setVirtualInput(patch);
+  }, []);
+
+  const handleSwitchWeapon = useCallback(() => {
+    engineRef.current?.switchWeaponMode();
+  }, []);
+
+  const handleSetAttackHeld = useCallback((held: boolean) => {
+    engineRef.current?.setAttackHeld(held);
+  }, []);
+
+  const isPortraitPlaying = isPortraitLayout && hud.phase === 'PLAYING';
   const dialogActive = Boolean(hud.story?.activeDialog || hud.story?.memoryWallOpen);
 
   return (
@@ -220,7 +243,7 @@ export default function App() {
           : 'flex items-center justify-center'
       }`}
     >
-      {/* Portrait Mobile Top HUD Bar (sits cleanly above the 16:9 canvas) */}
+      {/* Portrait Mobile/Tablet Top HUD Bar (sits cleanly above the 16:9 canvas) */}
       {isPortraitPlaying && (
         <HudTopBar
           hud={hud}
@@ -248,7 +271,7 @@ export default function App() {
           aria-label="Tara: Wings of Twilight 2D Pixel Game Canvas"
         />
 
-        {/* PLAYING HUD OVERLAY */}
+        {/* PLAYING HUD OVERLAY (Landscape & Desktop) */}
         {hud.phase === 'PLAYING' && (
           <HudOverlay
             hud={hud}
@@ -258,28 +281,28 @@ export default function App() {
             onPause={handlePause}
             onOpenMemoryWall={handleOpenMemoryWall}
             onInteract={handleInteract}
-            onVirtualInput={(patch) => engineRef.current?.setVirtualInput(patch)}
-            onSwitchWeapon={() => engineRef.current?.switchWeaponMode()}
-            onSetAttackHeld={(held) => engineRef.current?.setAttackHeld(held)}
+            onVirtualInput={handleVirtualInput}
+            onSwitchWeapon={handleSwitchWeapon}
+            onSetAttackHeld={handleSetAttackHeld}
           />
         )}
 
         {/* Portrait Mobile Expandable Story Checklist */}
         {isPortraitPlaying && portraitMissionOpen && hud.mode === 'story' && hud.story && !dialogActive && (
-          <div className="absolute inset-x-2 top-2 z-20 bg-[#0F0A1E]/96 border border-[#845CBC] p-3 shadow-2xl pointer-events-auto">
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <span className="font-pixel text-[10px] text-[#C9A84C]">
+          <div className="absolute inset-x-2 top-2 z-20 bg-[#0F0A1E]/96 border border-[#845CBC] p-3 shadow-2xl pointer-events-auto max-h-[calc(100%-1rem)] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="font-pixel text-[10px] text-[#C9A84C] truncate">
                 {hud.story.locationName}
               </span>
               <button
                 type="button"
                 onClick={() => setPortraitMissionOpen(false)}
-                className="text-[10px] font-pixel text-[#B99AE1] px-2 py-0.5 border border-[#4A2C8A] cursor-pointer"
+                className="min-h-[36px] min-w-[44px] text-[10px] font-pixel text-[#EDE6F8] bg-[#2D1B69] px-2.5 py-1 border border-[#845CBC] cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
               >
                 Tutup
               </button>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               {hud.story.checklist.map((item) => (
                 <div
                   key={item.id}
@@ -300,15 +323,16 @@ export default function App() {
         )}
       </div>
 
-      {/* Portrait Mobile Bottom Controller Deck (Natural Thumb Zone below canvas) */}
+      {/* Portrait Mobile/Tablet Bottom Handheld Deck */}
       {isPortraitPlaying && !dialogActive && (
         <MobileControllerDeck
           hud={hud}
           compact={false}
+          showTouchControls={showTouchControls}
           onInteract={handleInteract}
-          onVirtualInput={(patch) => engineRef.current?.setVirtualInput(patch)}
-          onSwitchWeapon={() => engineRef.current?.switchWeaponMode()}
-          onSetAttackHeld={(held) => engineRef.current?.setAttackHeld(held)}
+          onVirtualInput={handleVirtualInput}
+          onSwitchWeapon={handleSwitchWeapon}
+          onSetAttackHeld={handleSetAttackHeld}
         />
       )}
 
@@ -355,11 +379,11 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Menu Jeda"
-          className="absolute inset-0 bg-[#0F0A1E]/90 flex items-center justify-center p-4 z-40 overflow-y-auto safe-area-p"
+          className="absolute inset-0 bg-[#0F0A1E]/90 flex items-center justify-center p-3 sm:p-4 z-40 overflow-y-auto safe-area-p"
         >
-          <div className="w-full max-w-sm bg-[#1A1230] border-2 border-[#6B3FA0] p-5 sm:p-6 flex flex-col items-center text-center gap-4 sm:gap-5 shadow-2xl my-auto">
-            <div className="space-y-1.5">
-              <h2 className="font-pixel text-xl text-[#EDE6F8] tracking-wide">Jeda</h2>
+          <div className="w-full max-w-sm bg-[#1A1230] border-2 border-[#6B3FA0] p-4 sm:p-6 flex flex-col items-center text-center gap-3 sm:gap-5 shadow-2xl my-auto">
+            <div className="space-y-1">
+              <h2 className="font-pixel text-lg sm:text-xl text-[#EDE6F8] tracking-wide">Jeda</h2>
               <p className="text-xs text-[#B99AE1] font-mono-num">
                 {hud.mode === 'story'
                   ? `Mode Cerita · ${hud.story?.facetShards ?? 0} Keping Cahaya`
@@ -367,11 +391,12 @@ export default function App() {
               </p>
             </div>
 
-            <div className="w-full flex flex-col gap-2.5">
+            <div className="w-full flex flex-col gap-2">
               <button
+                ref={resumeBtnRef}
                 type="button"
                 onClick={handleResume}
-                className="min-h-[48px] sm:min-h-[44px] w-full px-5 py-2.5 bg-[#6B3FA0] hover:bg-[#845CBC] active:bg-[#845CBC] text-[#F5F0FC] font-pixel text-xs tracking-wider border border-[#EDE6F8] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
+                className="min-h-[46px] sm:min-h-[44px] w-full px-4 py-2 bg-[#6B3FA0] hover:bg-[#845CBC] active:bg-[#845CBC] text-[#F5F0FC] font-pixel text-xs tracking-wider border border-[#EDE6F8] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
               >
                 <Play className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
                 <span>Lanjutkan</span>
@@ -379,7 +404,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleRestart}
-                className="min-h-[48px] sm:min-h-[44px] w-full px-5 py-2.5 bg-[#2D1B69] hover:bg-[#4A2C8A] active:bg-[#4A2C8A] text-[#EDE6F8] font-pixel text-xs tracking-wider border border-[#845CBC] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
+                className="min-h-[46px] sm:min-h-[44px] w-full px-4 py-2 bg-[#2D1B69] hover:bg-[#4A2C8A] active:bg-[#4A2C8A] text-[#EDE6F8] font-pixel text-xs tracking-wider border border-[#845CBC] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
               >
                 <RotateCcw className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
                 <span>
@@ -393,7 +418,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleReturnTitle}
-                className="min-h-[48px] sm:min-h-[44px] w-full px-5 py-2.5 bg-[#0F0A1E] hover:bg-[#2D1B69] active:bg-[#2D1B69] text-[#B99AE1] font-pixel text-xs tracking-wider border border-[#4A2C8A] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
+                className="min-h-[46px] sm:min-h-[44px] w-full px-4 py-2 bg-[#0F0A1E] hover:bg-[#2D1B69] active:bg-[#2D1B69] text-[#B99AE1] font-pixel text-xs tracking-wider border border-[#4A2C8A] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
               >
                 <Home className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
                 <span>Menu Utama</span>
@@ -401,11 +426,11 @@ export default function App() {
             </div>
 
             {showTouchControls ? (
-              <p className="text-[11px] text-[#B99AE1]/85 leading-relaxed">
+              <p className="text-[11px] text-[#B99AE1]/90 leading-relaxed">
                 Gunakan tombol sentuh kiri untuk berjalan &amp; menunduk, dan tombol kanan untuk lompat, terbang, lari cepat, dan menyerang.
               </p>
             ) : (
-              <p className="text-[11px] text-[#B99AE1]/85 leading-relaxed">
+              <p className="text-[11px] text-[#B99AE1]/90 leading-relaxed">
                 A/D: Jalan · Space: Lompat/Terbang · S: Menunduk · Shift: Lari Cepat · F: Serang · Q: Ganti Senjata · E: Interaksi
               </p>
             )}
@@ -419,19 +444,19 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Perjalanan Selesai"
-          className="absolute inset-0 bg-[#0F0A1E]/90 flex items-center justify-center p-4 z-40 overflow-y-auto safe-area-p"
+          className="absolute inset-0 bg-[#0F0A1E]/90 flex items-center justify-center p-3 sm:p-4 z-40 overflow-y-auto safe-area-p"
         >
-          <div className="w-full max-w-sm bg-[#1A1230] border-2 border-[#C9A84C] p-5 sm:p-6 flex flex-col items-center text-center gap-4 sm:gap-5 shadow-2xl my-auto">
-            <div className="space-y-1.5">
-              <h2 className="font-pixel text-lg sm:text-xl text-[#C9A84C] tracking-wide">
+          <div className="w-full max-w-sm bg-[#1A1230] border-2 border-[#C9A84C] p-4 sm:p-6 flex flex-col items-center text-center gap-3.5 sm:gap-5 shadow-2xl my-auto">
+            <div className="space-y-1">
+              <h2 className="font-pixel text-base sm:text-xl text-[#C9A84C] tracking-wide">
                 Perjalanan Selesai
               </h2>
-              <p className="text-xs sm:text-sm text-[#EDE6F8] leading-relaxed">
+              <p className="text-xs sm:text-sm text-[#EDE6F8] leading-relaxed text-balance">
                 Tara menjelajahi {hud.biomeLabel} — {hud.zoneName} ({hud.weatherLabel}).
               </p>
             </div>
 
-            <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-2 py-3 border-y border-[#4A2C8A] text-xs">
+            <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-2 py-2.5 sm:py-3 border-y border-[#4A2C8A] text-xs">
               <div>
                 <div className="text-[#B99AE1]">Jarak</div>
                 <div className="font-mono-num text-base font-bold text-[#F5F0FC] mt-0.5">
@@ -462,11 +487,12 @@ export default function App() {
               Waktu Bertahan: {formatTime(hud.elapsedSeconds)}
             </div>
 
-            <div className="w-full flex flex-col gap-2.5">
+            <div className="w-full flex flex-col gap-2">
               <button
+                ref={playAgainBtnRef}
                 type="button"
                 onClick={handleRestart}
-                className="min-h-[48px] sm:min-h-[44px] w-full px-5 py-2.5 bg-[#6B3FA0] hover:bg-[#845CBC] active:bg-[#845CBC] text-white font-pixel text-xs tracking-wider border border-[#EDE6F8] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
+                className="min-h-[46px] sm:min-h-[44px] w-full px-4 py-2 bg-[#6B3FA0] hover:bg-[#845CBC] active:bg-[#845CBC] text-white font-pixel text-xs tracking-wider border border-[#EDE6F8] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
               >
                 <RotateCcw className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
                 <span>Main Lagi</span>
@@ -474,7 +500,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleReturnTitle}
-                className="min-h-[48px] sm:min-h-[44px] w-full px-5 py-2.5 bg-[#0F0A1E] hover:bg-[#2D1B69] active:bg-[#2D1B69] text-[#B99AE1] font-pixel text-xs tracking-wider border border-[#4A2C8A] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
+                className="min-h-[46px] sm:min-h-[44px] w-full px-4 py-2 bg-[#0F0A1E] hover:bg-[#2D1B69] active:bg-[#2D1B69] text-[#B99AE1] font-pixel text-xs tracking-wider border border-[#4A2C8A] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
               >
                 <Home className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
                 <span>Menu Utama</span>

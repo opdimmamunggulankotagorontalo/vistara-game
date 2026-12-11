@@ -52,11 +52,11 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-[#4A2C8A] bg-[#140D26] px-3 sm:px-4 pt-2 gap-2 overflow-x-auto">
+        <div className="flex border-b border-[#4A2C8A] bg-[#140D26] px-2.5 sm:px-4 pt-2 gap-1.5 sm:gap-2 overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('regions')}
-            className={`min-h-[44px] px-3.5 py-2 font-pixel text-[11px] border-t border-x cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C] ${
+            className={`min-h-[44px] px-2.5 min-[360px]:px-3.5 py-2 font-pixel text-[10px] min-[360px]:text-[11px] border-t border-x cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C] ${
               tab === 'regions'
                 ? 'bg-[#1A1230] border-[#C9A84C] text-[#C9A84C]'
                 : 'bg-[#0F0A1E] border-[#2D1B69] text-[#B99AE1] hover:text-[#EDE6F8]'
@@ -67,7 +67,7 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
           <button
             type="button"
             onClick={() => setTab('echoes')}
-            className={`min-h-[44px] px-3.5 py-2 font-pixel text-[11px] border-t border-x cursor-pointer whitespace-nowrap shrink-0 font-mono-num transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C] ${
+            className={`min-h-[44px] px-2.5 min-[360px]:px-3.5 py-2 font-pixel text-[10px] min-[360px]:text-[11px] border-t border-x cursor-pointer whitespace-nowrap shrink-0 font-mono-num transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C] ${
               tab === 'echoes'
                 ? 'bg-[#1A1230] border-[#C9A84C] text-[#C9A84C]'
                 : 'bg-[#0F0A1E] border-[#2D1B69] text-[#B99AE1] hover:text-[#EDE6F8]'
@@ -78,12 +78,17 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
         </div>
 
         {/* Scrollable Content */}
-        <div className="p-3.5 sm:p-4 overflow-y-auto space-y-2.5 flex-1">
+        <div className="p-3 sm:p-4 overflow-y-auto space-y-2.5 flex-1">
           {tab === 'regions' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {REGION_SEALS.map((seal) => {
                 const isTarget = seal.status === 'active_target';
                 const isHub = seal.status === 'active_hub';
+                const statusText = isTarget
+                  ? 'Tujuan Aktif'
+                  : isHub
+                    ? 'Markas Aman'
+                    : 'Terkunci';
                 return (
                   <div
                     key={seal.id}
@@ -99,18 +104,21 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
                       <span className="font-mono-num text-[11px] text-[#C9A84C] font-bold">
                         {seal.chapter}
                       </span>
-                      {seal.status === 'sealed' ? (
-                        <Lock className="w-3.5 h-3.5 text-[#845CBC]" aria-label="Terkunci" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5 text-[#C9A84C]" aria-label="Aktif" />
-                      )}
+                      <span className="flex items-center gap-1 text-[10px] font-mono-num text-[#B99AE1]">
+                        {seal.status === 'sealed' ? (
+                          <Lock className="w-3 h-3 text-[#845CBC]" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="w-3 h-3 text-[#C9A84C]" aria-hidden="true" />
+                        )}
+                        <span>{statusText}</span>
+                      </span>
                     </div>
                     <h3 className="font-pixel text-xs text-[#EDE6F8] mt-1.5">{seal.name}</h3>
                     <div className="text-[11px] text-[#B99AE1] mb-1.5">{seal.subtitle}</div>
-                    <p className="text-xs sm:text-[11px] text-[#EDE6F8]/88 leading-relaxed">
+                    <p className="text-xs text-[#EDE6F8]/88 leading-relaxed">
                       {seal.summary}
                     </p>
-                    <p className="text-[11px] sm:text-[10px] text-[#C9A84C]/90 mt-2 italic">
+                    <p className="text-[11px] text-[#C9A84C]/90 mt-2 italic">
                       {seal.timoNote}
                     </p>
                   </div>

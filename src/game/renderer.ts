@@ -405,12 +405,10 @@ export class PixelRenderer {
   }
 
   private fillPixelCircle(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+    const r2 = r * r;
     for (let dy = -r; dy <= r; dy++) {
-      for (let dx = -r; dx <= r; dx++) {
-        if (dx * dx + dy * dy <= r * r) {
-          ctx.fillRect(cx + dx, cy + dy, 1, 1);
-        }
-      }
+      const dxMax = Math.floor(Math.sqrt(r2 - dy * dy));
+      ctx.fillRect(cx - dxMax, cy + dy, dxMax * 2 + 1, 1);
     }
   }
 

@@ -138,14 +138,14 @@ export function DialogBox({ session, onAdvance, onSelectChoice }: DialogBoxProps
   };
 
   return (
-    <div className="absolute inset-x-3 bottom-3 sm:inset-x-6 sm:bottom-4 z-30 pointer-events-auto flex justify-center safe-area-p">
+    <div className="absolute inset-x-2.5 bottom-2.5 sm:inset-x-6 sm:bottom-4 z-30 pointer-events-auto flex justify-center safe-area-p">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={`Dialog dengan ${line.speakerName}`}
-        className="w-full max-w-2xl bg-[#0F0A1E]/98 border-2 border-[#845CBC] shadow-[0_8px_0_rgba(15,10,30,0.92)] p-3.5 sm:p-4 max-h-[65dvh] overflow-y-auto"
+        className="w-full max-w-2xl bg-[#0F0A1E]/98 border-2 border-[#845CBC] shadow-[0_8px_0_rgba(15,10,30,0.92)] p-3 sm:p-4 max-h-[72dvh] sm:max-h-[65dvh] overflow-y-auto"
       >
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-2.5 sm:gap-3">
           <div className="border-2 border-[#4A2C8A] bg-[#1A1230] p-0.5 shrink-0">
             <SpeakerPortrait speaker={line.speaker} />
           </div>
@@ -160,7 +160,7 @@ export function DialogBox({ session, onAdvance, onSelectChoice }: DialogBoxProps
                   {line.speakerTitle}
                 </span>
               </div>
-              <span className="font-mono-num text-[11px] text-[#B99AE1]/80 shrink-0">
+              <span className="font-mono-num text-[11px] text-[#B99AE1]/85 shrink-0">
                 {session.lineIndex + 1}/{session.lines.length}
               </span>
             </div>
@@ -192,14 +192,17 @@ export function DialogBox({ session, onAdvance, onSelectChoice }: DialogBoxProps
             ))}
           </div>
         ) : (
-          <div className="mt-3 flex items-center justify-end">
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-[#B99AE1]/75 sm:hidden">
+              {isTyping ? 'Ketuk teks untuk mempercepat' : 'Ketuk Lanjut untuk meneruskan'}
+            </span>
             <button
               type="button"
               onClick={(e) => {
                 e.currentTarget.blur();
                 handlePrimaryInteract();
               }}
-              className="min-h-[44px] px-4 py-2 bg-[#2D1B69] hover:bg-[#4A2C8A] active:bg-[#6B3FA0] border border-[#B99AE1] text-[#EDE6F8] font-pixel text-[11px] tracking-wider cursor-pointer transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
+              className="ml-auto min-h-[44px] min-w-[96px] px-4 py-2 bg-[#2D1B69] hover:bg-[#4A2C8A] active:bg-[#6B3FA0] border border-[#B99AE1] text-[#EDE6F8] font-pixel text-[11px] tracking-wider cursor-pointer transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
             >
               <span>{isTyping ? 'Lompati' : 'Lanjut'}</span>
               <span className="hidden sm:inline text-[#B99AE1] ml-1.5">

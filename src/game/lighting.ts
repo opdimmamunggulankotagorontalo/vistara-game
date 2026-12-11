@@ -94,6 +94,9 @@ export class RayTracedLighting {
   private bloomCanvas: HTMLCanvasElement;
   private bctx: CanvasRenderingContext2D;
   private angleBuffer: number[] = [];
+  private blockersBuffer: Box[] = [];
+  private lightsBuffer: LightSource[] = [];
+  private nearbyBuffer: Box[] = [];
 
   constructor() {
     this.lightCanvas = document.createElement('canvas');
@@ -152,7 +155,8 @@ export class RayTracedLighting {
     lctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
     // 2. Collect visible solid light-blocking geometry in screen space
-    const blockers: Box[] = [];
+    const blockers = this.blockersBuffer;
+    blockers.length = 0;
     for (const p of level.platforms) {
       // In Story Mode, elevated bridges & terraces cast crisp ray-traced shadows;
       // in Spire rooms only solid non-oneWay blocks (pillars, arches, walls) block Scan Beams.
@@ -250,7 +254,8 @@ export class RayTracedLighting {
     }
 
     // 4. Gather dynamic point lights in screen space
-    const lights: LightSource[] = [];
+    const lights = this.lightsBuffer;
+    lights.length = 0;
 
     // Tara's twilight aura (luminous cyan-violet when Moonlight Crystal is active!)
     const px = player.x - camX;
@@ -1037,8 +1042,10 @@ export class RayTracedLighting {
     allBlockers: Box[]
   ): void {
     const { x: lx, y: ly, radius } = light;
-    const nearby: Box[] = [];
-    for (const b of allBlockers) {
+    const nearby = this.nearbyBuffer;
+    nearby.length = 0;
+    for (let i = 0; i < allBlockers.length; i++) {
+      const b = allBlockers[i];
       if (
         b.x1 >= lx - radius &&
         b.x0 <= lx + radius &&
@@ -1061,21 +1068,22 @@ export class RayTracedLighting {
       angles.push(BASE_ANGLES[i]);
     }
 
-    for (const b of nearby) {
-      const corners = [
-        [b.x0, b.y0],
-        [b.x1, b.y0],
-        [b.x1, b.y1],
-        [b.x0, b.y1],
-      ];
-      for (const [cx, cy] of corners) {
-        const dx = cx - lx;
-        const dy = cy - ly;
-        if (dx * dx + dy * dy <= radius * radius * 1.18) {
-          const base = Math.atan2(dy, dx);
-          angles.push(base - 0.0014, base, base + 0.0014);
-        }
+    const radiusSqThreshold = radius * radius * 1.18;
+    const pushCorner = (cx: number, cy: number) => {
+      const dx = cx - lx;
+      const dy = cy - ly;
+      if (dx * dx + dy * dy <= radiusSqThreshold) {
+        const base = Math.atan2(dy, dx);
+        angles.push(base - 0.0014, base, base + 0.0014);
       }
+    };
+
+    for (let i = 0; i < nearby.length; i++) {
+      const b = nearby[i];
+      pushCorner(b.x0, b.y0);
+      pushCorner(b.x1, b.y0);
+      pushCorner(b.x1, b.y1);
+      pushCorner(b.x0, b.y1);
     }
 
     angles.sort((a, b) => a - b);
