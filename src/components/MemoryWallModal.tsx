@@ -13,20 +13,27 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
 
   return (
     <div
-      className="absolute inset-0 z-30 bg-[#0F0A1E]/90 flex items-center justify-center p-3 sm:p-5 pointer-events-auto"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="absolute inset-0 z-40 bg-[#0F0A1E]/92 flex items-center justify-center p-3 sm:p-5 pointer-events-auto safe-area-p"
       role="dialog"
+      aria-modal="true"
       aria-label="Dinding Sejarah — Peta 5 Wilayah & Catatan Cerita"
     >
       <div className="w-full max-w-2xl max-h-full bg-[#1A1230] border-2 border-[#C9A84C] shadow-[0_10px_0_#0F0A1E] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#0F0A1E] border-b border-[#4A2C8A]">
-          <div>
+        <div className="flex items-start sm:items-center justify-between gap-3 px-4 py-3 bg-[#0F0A1E] border-b border-[#4A2C8A]">
+          <div className="min-w-0">
             <h2 className="font-pixel text-sm sm:text-base text-[#EDE6F8] tracking-wide">
               DINDING SEJARAH
             </h2>
-            <p className="text-[11px] text-[#B99AE1]">
-              Peta 5 Wilayah VISTARA &amp; Catatan · {progress.facetShards} Keping Cahaya ·{' '}
-              {progress.mapFragmentsFound.length}/1 Peta Timo
+            <p className="text-[11px] sm:text-xs text-[#B99AE1] font-mono-num mt-0.5 leading-snug">
+              <span>Peta 5 Wilayah VISTARA</span>
+              <span className="mx-1.5 text-[#4A2C8A]" aria-hidden="true">·</span>
+              <span>{progress.facetShards} Keping Cahaya</span>
+              <span className="mx-1.5 text-[#4A2C8A]" aria-hidden="true">·</span>
+              <span>{progress.mapFragmentsFound.length}/1 Peta Timo</span>
             </p>
           </div>
           <button
@@ -35,19 +42,21 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
               e.currentTarget.blur();
               onClose();
             }}
-            className="min-h-[36px] px-3 bg-[#2D1B69] hover:bg-[#4A2C8A] text-[#EDE6F8] border border-[#845CBC] font-pixel text-[10px] flex items-center gap-1.5 cursor-pointer"
+            aria-label="Tutup Dinding Sejarah"
+            className="min-h-[44px] min-w-[44px] px-3 sm:px-3.5 bg-[#2D1B69] hover:bg-[#4A2C8A] active:bg-[#6B3FA0] text-[#EDE6F8] border border-[#845CBC] font-pixel text-[11px] flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
           >
-            <X className="w-3.5 h-3.5" />
-            <span>Tutup [E]</span>
+            <X className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Tutup [E]</span>
+            <span className="sm:hidden">Tutup</span>
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-[#4A2C8A] bg-[#140D26] px-4 pt-2 gap-2">
+        <div className="flex border-b border-[#4A2C8A] bg-[#140D26] px-3 sm:px-4 pt-2 gap-2 overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('regions')}
-            className={`px-3 py-1.5 font-pixel text-[11px] border-t border-x cursor-pointer ${
+            className={`min-h-[44px] px-3.5 py-2 font-pixel text-[11px] border-t border-x cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C] ${
               tab === 'regions'
                 ? 'bg-[#1A1230] border-[#C9A84C] text-[#C9A84C]'
                 : 'bg-[#0F0A1E] border-[#2D1B69] text-[#B99AE1] hover:text-[#EDE6F8]'
@@ -58,7 +67,7 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
           <button
             type="button"
             onClick={() => setTab('echoes')}
-            className={`px-3 py-1.5 font-pixel text-[11px] border-t border-x cursor-pointer ${
+            className={`min-h-[44px] px-3.5 py-2 font-pixel text-[11px] border-t border-x cursor-pointer whitespace-nowrap shrink-0 font-mono-num transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C] ${
               tab === 'echoes'
                 ? 'bg-[#1A1230] border-[#C9A84C] text-[#C9A84C]'
                 : 'bg-[#0F0A1E] border-[#2D1B69] text-[#B99AE1] hover:text-[#EDE6F8]'
@@ -69,16 +78,16 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
         </div>
 
         {/* Scrollable Content */}
-        <div className="p-4 overflow-y-auto space-y-2.5">
+        <div className="p-3.5 sm:p-4 overflow-y-auto space-y-2.5 flex-1">
           {tab === 'regions' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {REGION_SEALS.map((seal) => {
                 const isTarget = seal.status === 'active_target';
                 const isHub = seal.status === 'active_hub';
                 return (
                   <div
                     key={seal.id}
-                    className={`p-3 border ${
+                    className={`p-3.5 border ${
                       isTarget
                         ? 'bg-[#2D1B69]/70 border-[#C9A84C]'
                         : isHub
@@ -87,19 +96,23 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono-num text-[10px] text-[#C9A84C] font-bold">
+                      <span className="font-mono-num text-[11px] text-[#C9A84C] font-bold">
                         {seal.chapter}
                       </span>
                       {seal.status === 'sealed' ? (
-                        <Lock className="w-3.5 h-3.5 text-[#845CBC]" />
+                        <Lock className="w-3.5 h-3.5 text-[#845CBC]" aria-label="Terkunci" />
                       ) : (
-                        <Sparkles className="w-3.5 h-3.5 text-[#C9A84C]" />
+                        <Sparkles className="w-3.5 h-3.5 text-[#C9A84C]" aria-label="Aktif" />
                       )}
                     </div>
-                    <h3 className="font-pixel text-xs text-[#EDE6F8] mt-1">{seal.name}</h3>
+                    <h3 className="font-pixel text-xs text-[#EDE6F8] mt-1.5">{seal.name}</h3>
                     <div className="text-[11px] text-[#B99AE1] mb-1.5">{seal.subtitle}</div>
-                    <p className="text-[11px] text-[#EDE6F8]/85 leading-relaxed">{seal.summary}</p>
-                    <p className="text-[10px] text-[#C9A84C]/90 mt-2 italic">{seal.timoNote}</p>
+                    <p className="text-xs sm:text-[11px] text-[#EDE6F8]/88 leading-relaxed">
+                      {seal.summary}
+                    </p>
+                    <p className="text-[11px] sm:text-[10px] text-[#C9A84C]/90 mt-2 italic">
+                      {seal.timoNote}
+                    </p>
                   </div>
                 );
               })}
@@ -111,21 +124,21 @@ export function MemoryWallModal({ progress, onClose }: MemoryWallModalProps) {
                 return (
                   <div
                     key={echo.id}
-                    className={`p-3 border ${
+                    className={`p-3.5 border ${
                       unlocked
                         ? 'bg-[#2D1B69]/50 border-[#845CBC]'
-                        : 'bg-[#0F0A1E]/75 border-[#2D1B69] opacity-75'
+                        : 'bg-[#0F0A1E]/75 border-[#2D1B69] opacity-80'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-pixel text-xs text-[#EDE6F8]">
                         {unlocked ? echo.title : 'Catatan Terkunci'}
                       </h3>
-                      <span className="font-mono-num text-[10px] text-[#C9A84C]">
+                      <span className="font-mono-num text-[11px] text-[#C9A84C]">
                         {unlocked ? echo.source : 'Jelajahi Aula / Menara'}
                       </span>
                     </div>
-                    <p className="text-xs text-[#EDE6F8]/85 mt-1.5 leading-relaxed">
+                    <p className="text-xs text-[#EDE6F8]/88 mt-1.5 leading-relaxed">
                       {unlocked
                         ? echo.body
                         : 'Ngobrol sama Timo atau Pip, baca prasasti di Menara Penjaga, atau selesaikan latihan kristal untuk membuka catatan ini.'}

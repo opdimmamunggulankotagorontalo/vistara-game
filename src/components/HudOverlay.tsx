@@ -1,4 +1,19 @@
-import { BookOpen, Check, Pause, Volume2, VolumeX } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Pause,
+  Sparkles,
+  Swords,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { ActionState, HudSnapshot } from '../game/types';
 
 const ACTION_LABELS: Record<ActionState, string> = {
@@ -13,26 +28,502 @@ const ACTION_LABELS: Record<ActionState, string> = {
   dash: 'Lari Cepat',
 };
 
+export interface VirtualInputPatch {
+  left?: boolean;
+  right?: boolean;
+  down?: boolean;
+  jumpHeld?: boolean;
+  jumpJustPressed?: boolean;
+  dashJustPressed?: boolean;
+}
+
+interface TouchHoldButtonProps {
+  ariaLabel: string;
+  className: string;
+  children: ReactNode;
+  onPressChange?: (pressed: boolean) => void;
+  onTap?: () => void;
+  disabled?: boolean;
+}
+
+function TouchHoldButton({
+  ariaLabel,
+  className,
+  children,
+  onPressChange,
+  onTap,
+  disabled = false,
+}: TouchHoldButtonProps) {
+  const activePointersRef = useRef<Set<number>>(new Set());
+  const [pressed, setPressed] = useState(false);
+
+  useEffect(() => {
+    const pointers = activePointersRef.current;
+    return () => {
+      if (pointers.size > 0) {
+        pointers.clear();
+        onPressChange?.(false);
+      }
+    };
+  }, [onPressChange]);
+
+  const releasePointer = (pointerId: number) => {
+    if (!activePointersRef.current.has(pointerId)) return;
+    activePointersRef.current.delete(pointerId);
+    if (activePointersRef.current.size === 0) {
+      setPressed(false);
+      onPressChange?.(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={ariaLabel}
+      aria-pressed={onPressChange ? pressed : undefined}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (disabled) return;
+        e.preventDefault();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore environments without pointer capture
+        }
+        const wasEmpty = activePointersRef.current.size === 0;
+        activePointersRef.current.add(e.pointerId);
+        if (wasEmpty) {
+          setPressed(true);
+          onPressChange?.(true);
+          onTap?.();
+        }
+      }}
+      onPointerUp={(e) => releasePointer(e.pointerId)}
+      onPointerCancel={(e) => releasePointer(e.pointerId)}
+      onLostPointerCapture={(e) => releasePointer(e.pointerId)}
+      className={`touch-pad-btn transition-transform duration-75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C] ${
+        pressed ? 'scale-95 brightness-125' : ''
+      } ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
+
 interface HudOverlayProps {
   hud: HudSnapshot;
+  layoutMode: 'portrait-deck' | 'overlay';
+  showTouchControls: boolean;
   onToggleMute: () => void;
   onPause: () => void;
   onOpenMemoryWall: () => void;
   onInteract: () => void;
-  onVirtualInput: (patch: {
-    left?: boolean;
-    right?: boolean;
-    down?: boolean;
-    jumpHeld?: boolean;
-    jumpJustPressed?: boolean;
-    dashJustPressed?: boolean;
-  }) => void;
+  onVirtualInput: (patch: VirtualInputPatch) => void;
   onSwitchWeapon: () => void;
   onSetAttackHeld: (held: boolean) => void;
 }
 
+export function HudTopBar({
+  hud,
+  compact,
+  missionOpen,
+  onToggleMission,
+  onToggleMute,
+  onPause,
+  onOpenMemoryWall,
+}: {
+  hud: HudSnapshot;
+  compact: boolean;
+  missionOpen: boolean;
+  onToggleMission: () => void;
+  onToggleMute: () => void;
+  onPause: () => void;
+  onOpenMemoryWall: () => void;
+}) {
+  const isStory = hud.mode === 'story' && hud.story;
+  const dialogActive = Boolean(hud.story?.activeDialog || hud.story?.memoryWallOpen);
+
+  return (
+    <header className="w-full bg-[#140D26]/95 border-b border-[#4A2C8A] px-2.5 py-1.5 sm:px-3.5 sm:py-2 flex flex-col gap-1.5 z-20 shrink-0">
+      {/* Row 1: Hearts, Core Meters & Action Buttons */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {/* 5 Pixel Hearts */}
+          <div
+            className="flex items-center gap-0.5 sm:gap-1 shrink-0"
+            aria-label={`Nyawa: ${hud.hearts} dari ${hud.maxHearts}`}
+          >
+            {Array.from({ length: hud.maxHearts }).map((_, i) => (
+              <svg
+                key={i}
+                viewBox="0 0 12 12"
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
+                  i < hud.hearts ? 'text-[#f43f5e]' : 'text-[#2D1B69]'
+                }`}
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M2 2h3v1h2V2h3v1h1v3h-1v2H8v1H7v1H5V9H4V8H2V6H1V3h1V2z" />
+              </svg>
+            ))}
+          </div>
+
+          {/* Crystal Energy Mini Bar */}
+          <div
+            className="flex items-center gap-1 shrink-0"
+            aria-label={`Energi Kristal ${Math.round(hud.crystalEnergy)}%`}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              className={`w-3.5 h-3.5 ${
+                hud.crystalOverheated ? 'text-[#fb7185] animate-pulse motion-reduce:animate-none' : 'text-[#e879f9]'
+              }`}
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M8 1l4 5-4 9-4-9 4-5z" />
+            </svg>
+            <div className="w-9 sm:w-12 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
+              <div
+                className="h-full transition-transform duration-75 origin-left"
+                style={{
+                  backgroundColor: hud.crystalOverheated
+                    ? '#fb7185'
+                    : hud.crystalTimer > 0
+                      ? '#67e8f9'
+                      : '#e879f9',
+                  transform: `scaleX(${Math.max(
+                    0.04,
+                    hud.crystalEnergy / Math.max(1, hud.maxCrystalEnergy)
+                  )})`,
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Dash Ready Mini Bar (hidden at ultra-narrow 320px if needed, visible >=350px) */}
+          <div
+            className="hidden min-[350px]:flex items-center gap-1 shrink-0"
+            aria-label={hud.dashReady ? 'Lari cepat siap' : 'Lari cepat mengisi'}
+          >
+            <Zap
+              className={`w-3 h-3 ${hud.dashReady ? 'text-[#B99AE1]' : 'text-[#4A2C8A]'}`}
+              aria-hidden="true"
+            />
+            <div className="w-7 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
+              <div
+                className="h-full transition-transform duration-75 origin-left"
+                style={{
+                  backgroundColor: hud.crystalTimer > 0 ? '#67e8f9' : '#B99AE1',
+                  transform: `scaleX(${
+                    hud.dashReady ? 1 : Math.max(0.05, 1 - hud.dashCooldownRatio)
+                  })`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Right Action Buttons (44px touch height) */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isStory && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenMemoryWall();
+              }}
+              aria-label="Buka Peta dan Dinding Sejarah"
+              className="min-h-[40px] min-[360px]:min-h-[44px] min-w-[40px] min-[360px]:min-w-[44px] px-2 flex items-center justify-center gap-1 bg-[#0F0A1E] hover:bg-[#2D1B69] text-[#EDE6F8] border border-[#845CBC] font-pixel text-[10px] cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
+            >
+              <BookOpen className="w-4 h-4 text-[#C9A84C]" aria-hidden="true" />
+              {!compact && <span>Peta</span>}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleMute();
+            }}
+            aria-label={hud.muted ? 'Nyalakan suara' : 'Matikan suara'}
+            className="min-h-[40px] min-[360px]:min-h-[44px] min-w-[40px] min-[360px]:min-w-[44px] flex items-center justify-center bg-[#0F0A1E] hover:bg-[#2D1B69] text-[#EDE6F8] border border-[#4A2C8A] cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
+          >
+            {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onPause();
+            }}
+            aria-label="Jeda permainan"
+            className="min-h-[40px] min-[360px]:min-h-[44px] min-w-[40px] min-[360px]:min-w-[44px] flex items-center justify-center bg-[#0F0A1E] hover:bg-[#2D1B69] text-[#EDE6F8] border border-[#4A2C8A] cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Row 2: Status Strip (Location/Stats + Collapsible Story Objective / Stealth Meter) */}
+      <div className="flex items-center justify-between gap-2 text-[11px] leading-tight">
+        {isStory && hud.story ? (
+          <>
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <span className="font-pixel text-[10px] text-[#C9A84C] shrink-0">
+                {hud.story.location === 'HUB_01' ? 'AULA' : hud.story.location}
+              </span>
+              <span className="text-[#4A2C8A]" aria-hidden="true">·</span>
+              <span className="font-mono-num text-[#EDE6F8] font-semibold shrink-0">
+                {hud.story.facetShards} Keping
+              </span>
+              <span className="text-[#4A2C8A]" aria-hidden="true">·</span>
+              <span className="text-[#EDE6F8]/85 truncate">
+                {hud.story.activeObjective}
+              </span>
+            </div>
+
+            {!dialogActive && (
+              <button
+                type="button"
+                onClick={onToggleMission}
+                aria-expanded={missionOpen}
+                aria-label="Lihat daftar misi"
+                className="min-h-[32px] px-2 bg-[#2D1B69]/90 border border-[#845CBC] text-[#EDE6F8] font-pixel text-[9px] flex items-center gap-1 shrink-0 cursor-pointer whitespace-nowrap"
+              >
+                <span>Misi</span>
+                {missionOpen ? (
+                  <ChevronUp className="w-3 h-3" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                )}
+              </button>
+            )}
+          </>
+        ) : (
+          <div className="flex items-center justify-between w-full gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[#C9A84C] font-medium truncate">{hud.biomeLabel}</span>
+              <span className="text-[#4A2C8A]" aria-hidden="true">·</span>
+              <span className="text-[#B99AE1] truncate">{hud.weatherLabel}</span>
+            </div>
+            <div className="flex items-center gap-2 font-mono-num font-semibold shrink-0">
+              <span className="text-[#F5F0FC]">{hud.distanceMeters} m</span>
+              <span className="text-[#f0abfc]">{hud.enemiesDefeated} KO</span>
+              <span className="text-[#C9A84C]">{hud.feathersCollected} Bulu</span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Stealth / Lockdown alert bar when room has scan beams */}
+      {isStory && hud.story && (hud.story.hasScanBeamsInRoom || hud.story.lockdownRemaining > 0) && (
+        <div className="flex items-center gap-2 pt-0.5">
+          <span
+            className={`font-pixel text-[9px] shrink-0 ${
+              hud.story.lockdownRemaining > 0
+                ? 'text-[#fb7185] animate-pulse motion-reduce:animate-none'
+                : hud.story.stealthExposure > 0.15
+                  ? 'text-[#fde68a]'
+                  : 'text-[#B99AE1]'
+            }`}
+          >
+            {hud.story.lockdownRemaining > 0
+              ? `LOCKDOWN ${hud.story.lockdownRemaining.toFixed(1)}d`
+              : 'Sorot Pengintai'}
+          </span>
+          <div className="flex-1 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
+            <div
+              className="h-full transition-transform duration-75 origin-left"
+              style={{
+                backgroundColor:
+                  hud.story.lockdownRemaining > 0
+                    ? '#f43f5e'
+                    : hud.story.stealthExposure > 0.55
+                      ? '#fb7185'
+                      : '#fbbf24',
+                transform: `scaleX(${
+                  hud.story.lockdownRemaining > 0
+                    ? Math.min(1, hud.story.lockdownRemaining / 5.5)
+                    : Math.max(0.04, hud.story.stealthExposure)
+                })`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </header>
+  );
+}
+
+export function MobileControllerDeck({
+  hud,
+  compact,
+  onInteract,
+  onVirtualInput,
+  onSwitchWeapon,
+  onSetAttackHeld,
+}: {
+  hud: HudSnapshot;
+  compact: boolean;
+  onInteract: () => void;
+  onVirtualInput: (patch: VirtualInputPatch) => void;
+  onSwitchWeapon: () => void;
+  onSetAttackHeld: (held: boolean) => void;
+}) {
+  const isStory = hud.mode === 'story' && hud.story;
+  const nearby = isStory ? hud.story?.nearbyPrompt : null;
+
+  return (
+    <section
+      aria-label="Kontrol Sentuh Permainan"
+      className={
+        compact
+          ? 'w-full flex items-end justify-between gap-2 pointer-events-none'
+          : 'w-full flex-1 min-h-0 bg-gradient-to-b from-[#140D26] to-[#0F0A1E] px-2.5 min-[360px]:px-3.5 py-3 flex items-center justify-between gap-2 select-none'
+      }
+    >
+      {/* Left Thumb Zone: Movement Pad */}
+      <div className="flex items-center gap-1 min-[360px]:gap-1.5 pointer-events-auto">
+        <TouchHoldButton
+          ariaLabel="Jalan ke kiri"
+          onPressChange={(pressed) => onVirtualInput({ left: pressed })}
+          className={`${
+            compact ? 'w-11 h-11 bg-[#0F0A1E]/85' : 'w-11 min-[360px]:w-12 h-13 bg-[#1A1230]'
+          } border-2 border-[#4A2C8A] text-[#EDE6F8] flex items-center justify-center shadow-[0_3px_0_#0F0A1E]`}
+        >
+          <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+        </TouchHoldButton>
+
+        <TouchHoldButton
+          ariaLabel="Menunduk"
+          onPressChange={(pressed) => onVirtualInput({ down: pressed })}
+          className={`${
+            compact ? 'w-11 h-11 bg-[#0F0A1E]/85' : 'w-11 min-[360px]:w-12 h-13 bg-[#1A1230]'
+          } border-2 border-[#4A2C8A] text-[#C9A84C] flex flex-col items-center justify-center shadow-[0_3px_0_#0F0A1E]`}
+        >
+          <ArrowDown className="w-4 h-4" aria-hidden="true" />
+          {!compact && <span className="font-pixel text-[8px] mt-0.5">Tunduk</span>}
+        </TouchHoldButton>
+
+        <TouchHoldButton
+          ariaLabel="Jalan ke kanan"
+          onPressChange={(pressed) => onVirtualInput({ right: pressed })}
+          className={`${
+            compact ? 'w-11 h-11 bg-[#0F0A1E]/85' : 'w-11 min-[360px]:w-12 h-13 bg-[#1A1230]'
+          } border-2 border-[#4A2C8A] text-[#EDE6F8] flex items-center justify-center shadow-[0_3px_0_#0F0A1E]`}
+        >
+          <ArrowRight className="w-5 h-5" aria-hidden="true" />
+        </TouchHoldButton>
+      </div>
+
+      {/* Center Status Chip on Portrait Deck (hidden on ultra-narrow or compact landscape) */}
+      {!compact && (
+        <div className="hidden min-[400px]:flex flex-col items-center text-center gap-1 px-1 pointer-events-none">
+          <span className="font-pixel text-[9px] text-[#B99AE1]">
+            {ACTION_LABELS[hud.action]}
+          </span>
+          {hud.comboStep > 0 && (
+            <span className="font-pixel text-[9px] text-[#f0abfc] font-mono-num">
+              Jurus {hud.comboStep}/5
+            </span>
+          )}
+          {hud.crystalTimer > 0 && (
+            <span className="font-pixel text-[9px] text-[#67e8f9] font-mono-num">
+              Bulan {hud.crystalTimer.toFixed(1)}d
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Right Thumb Zone: 2-Row Ergonomic Action Cluster */}
+      <div className="flex flex-col items-end gap-1.5 pointer-events-auto">
+        {/* Top Utility Row: Interact (Story) + Weapon Switch + Dash */}
+        <div className="flex items-center gap-1 min-[360px]:gap-1.5">
+          {isStory && (
+            <TouchHoldButton
+              ariaLabel={nearby ? `Interaksi: ${nearby.label}` : 'Interaksi'}
+              onTap={onInteract}
+              className={`${
+                compact ? 'min-w-[44px] h-10 px-2' : 'min-w-[44px] h-11 px-2.5'
+              } border flex items-center justify-center gap-1 font-pixel text-[9px] whitespace-nowrap ${
+                nearby
+                  ? 'bg-[#2D1B69] border-[#C9A84C] text-[#C9A84C] shadow-[0_0_10px_rgba(201,168,76,0.3)]'
+                  : 'bg-[#140D26]/85 border-[#4A2C8A] text-[#B99AE1]/60'
+              }`}
+            >
+              <span>Cek</span>
+            </TouchHoldButton>
+          )}
+
+          <TouchHoldButton
+            ariaLabel={`Ganti senjata, saat ini ${
+              hud.weaponMode === 'sword' ? 'Pedang' : 'Kristal'
+            }`}
+            onTap={onSwitchWeapon}
+            className={`${
+              compact ? 'min-w-[44px] h-10 px-2 bg-[#2D1B69]/85' : 'min-w-[48px] h-11 px-2.5 bg-[#2D1B69]'
+            } border border-[#845CBC] text-[#EDE6F8] flex items-center justify-center gap-1 font-pixel text-[9px] whitespace-nowrap`}
+          >
+            {hud.weaponMode === 'sword' ? (
+              <Swords className="w-3.5 h-3.5 text-[#e879f9] shrink-0" aria-hidden="true" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-[#C9A84C] shrink-0" aria-hidden="true" />
+            )}
+            <span className="hidden min-[360px]:inline">
+              {hud.weaponMode === 'sword' ? 'Pedang' : 'Kristal'}
+            </span>
+          </TouchHoldButton>
+
+          <TouchHoldButton
+            ariaLabel="Lari Cepat"
+            onTap={() => onVirtualInput({ dashJustPressed: true })}
+            className={`${
+              compact ? 'min-w-[44px] h-10 px-2 bg-[#2D1B69]/85' : 'min-w-[48px] h-11 px-2.5 bg-[#2D1B69]'
+            } border ${
+              hud.dashReady ? 'border-[#B99AE1] text-[#EDE6F8]' : 'border-[#4A2C8A] text-[#B99AE1]/60'
+            } flex flex-col items-center justify-center font-pixel text-[9px] whitespace-nowrap`}
+          >
+            <span>Lari</span>
+          </TouchHoldButton>
+        </div>
+
+        {/* Bottom Primary Row: Attack + Jump/Glide */}
+        <div className="flex items-center gap-1.5">
+          <TouchHoldButton
+            ariaLabel="Serang"
+            onPressChange={onSetAttackHeld}
+            className={`${
+              compact ? 'min-w-[54px] h-11 px-2.5' : 'min-w-[58px] min-[360px]:min-w-[66px] h-13 px-3'
+            } bg-[#4A2C8A] border-2 border-[#e879f9] text-[#F5F0FC] font-pixel text-[10px] min-[360px]:text-[11px] flex items-center justify-center shadow-[0_3px_0_#0F0A1E] whitespace-nowrap`}
+          >
+            Serang
+          </TouchHoldButton>
+
+          <TouchHoldButton
+            ariaLabel="Lompat dan Terbang"
+            onPressChange={(pressed) =>
+              onVirtualInput(
+                pressed ? { jumpHeld: true, jumpJustPressed: true } : { jumpHeld: false }
+              )
+            }
+            className={`${
+              compact ? 'min-w-[60px] h-11 px-2.5' : 'min-w-[64px] min-[360px]:min-w-[74px] h-13 px-3'
+            } bg-[#6B3FA0] border-2 border-[#EDE6F8] text-white font-pixel text-[10px] min-[360px]:text-[11px] flex flex-col items-center justify-center shadow-[0_3px_0_#0F0A1E] whitespace-nowrap`}
+          >
+            <span>{hud.grounded ? 'Lompat' : hud.gliding ? 'Terbang' : 'Sayap'}</span>
+          </TouchHoldButton>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function HudOverlay({
   hud,
+  layoutMode,
+  showTouchControls,
   onToggleMute,
   onPause,
   onOpenMemoryWall,
@@ -41,25 +532,89 @@ export function HudOverlay({
   onSwitchWeapon,
   onSetAttackHeld,
 }: HudOverlayProps) {
+  const [mobileChecklistOpen, setMobileChecklistOpen] = useState(false);
   const isStory = hud.mode === 'story' && hud.story;
   const dialogActive = Boolean(hud.story?.activeDialog || hud.story?.memoryWallOpen);
 
+  // Portrait Mobile Canvas-Only Overlay Layer (HUD bar & Controller Deck live outside canvas in App.tsx)
+  if (layoutMode === 'portrait-deck') {
+    return (
+      <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-2">
+        {/* Optional Dropdown Checklist when user taps Misi in Top Bar */}
+        {isStory && hud.story && mobileChecklistOpen && !dialogActive && (
+          <div className="pointer-events-auto self-stretch bg-[#0F0A1E]/95 border border-[#845CBC] p-2.5 shadow-xl">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <span className="font-pixel text-[10px] text-[#C9A84C]">
+                {hud.story.locationName}
+              </span>
+              {hud.story.pipCompanionActive && (
+                <span className="font-pixel text-[9px] text-[#fde68a]">Pip Aktif</span>
+              )}
+            </div>
+            <div className="space-y-1">
+              {hud.story.checklist.map((item) => (
+                <div
+                  key={item.id}
+                  className={`flex items-center justify-between gap-2 text-[11px] ${
+                    item.done ? 'text-[#B99AE1]/70 line-through' : 'text-[#EDE6F8]'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Check
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        item.done ? 'text-[#C9A84C]' : 'text-[#4A2C8A]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.detail && (
+                    <span className="font-mono-num text-[10px] text-[#B99AE1] shrink-0">
+                      {item.detail}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1" />
+
+        {/* Subtle tappable interact prompt at bottom edge of canvas when near NPC/object */}
+        {isStory && hud.story?.nearbyPrompt && !dialogActive && (
+          <div className="flex justify-center pb-1 pointer-events-auto">
+            <button
+              type="button"
+              onClick={onInteract}
+              className="min-h-[36px] px-3 py-1 bg-[#0F0A1E]/90 border border-[#C9A84C] text-[#EDE6F8] font-pixel text-[10px] tracking-wide shadow-md cursor-pointer"
+            >
+              <span className="text-[#C9A84C] mr-1.5">[Cek]</span>
+              <span>{hud.story.nearbyPrompt.label}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Landscape Mobile / Tablet / Desktop Overlay Mode
   return (
-    <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-3 sm:p-4">
-      <div className="flex items-start justify-between gap-4">
-        {/* Top-left: Hearts, Abilities, Weapon Mode & Story Prolog Tracker */}
-        <div className="flex flex-col gap-1.5 text-xs text-[#EDE6F8]">
-          <div className="flex items-center gap-3 flex-wrap">
+    <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-2.5 sm:p-4">
+      <div className="flex items-start justify-between gap-3">
+        {/* Top-left: Hearts, Abilities, Weapon Mode & Story Tracker */}
+        <div className="flex flex-col gap-1.5 text-xs text-[#EDE6F8] min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
             {/* 5 Pixel Hearts */}
             <div
               className="flex items-center gap-1"
-              aria-label={`Hearts: ${hud.hearts} of ${hud.maxHearts}`}
+              aria-label={`Nyawa: ${hud.hearts} dari ${hud.maxHearts}`}
             >
               {Array.from({ length: hud.maxHearts }).map((_, i) => (
                 <svg
                   key={i}
                   viewBox="0 0 12 12"
-                  className={`w-4 h-4 ${
+                  className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
                     i < hud.hearts ? 'text-[#f43f5e]' : 'text-[#2D1B69]'
                   }`}
                   fill="currentColor"
@@ -70,15 +625,13 @@ export function HudOverlay({
               ))}
             </div>
 
-            <span className="text-[#845CBC]" aria-hidden="true">
-              ·
-            </span>
+            <span className="text-[#845CBC]" aria-hidden="true">·</span>
 
             {/* Double Jump */}
             <div className="flex items-center gap-1.5">
               <svg
                 viewBox="0 0 16 16"
-                className={`w-4 h-4 ${
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
                   hud.airJumpsLeft > 0 ? 'text-[#C9A84C]' : 'text-[#4A2C8A]'
                 }`}
                 fill="currentColor"
@@ -86,20 +639,19 @@ export function HudOverlay({
               >
                 <path d="M11 2h2v3l-2 2v3l-2 2H6l-2 2H3v-1l2-2V8l2-2h3l1-1V2z" />
               </svg>
-              <span className="font-pixel text-[11px] tracking-wide">
-                Lompat 2x {hud.airJumpsLeft > 0 ? 'Siap' : 'Habis'}
+              <span className="font-pixel text-[10px] sm:text-[11px] tracking-wide">
+                <span className="hidden lg:inline">Lompat 2x </span>
+                {hud.airJumpsLeft > 0 ? 'Siap' : 'Habis'}
               </span>
             </div>
 
-            <span className="text-[#845CBC]" aria-hidden="true">
-              ·
-            </span>
+            <span className="text-[#845CBC]" aria-hidden="true">·</span>
 
             {/* Dash */}
             <div className="flex items-center gap-1.5">
               <svg
                 viewBox="0 0 16 16"
-                className={`w-4 h-4 ${
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
                   hud.dashReady ? 'text-[#B99AE1]' : 'text-[#4A2C8A]'
                 }`}
                 fill="currentColor"
@@ -107,8 +659,10 @@ export function HudOverlay({
               >
                 <path d="M9 1L3 9h4l-1 6 7-8H9l0-6z" />
               </svg>
-              <span className="font-pixel text-[11px] tracking-wide">Lari Cepat</span>
-              <div className="w-10 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
+              <span className="hidden lg:inline font-pixel text-[11px] tracking-wide">
+                Lari Cepat
+              </span>
+              <div className="w-8 sm:w-10 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
                 <div
                   className="h-full transition-transform duration-75 origin-left"
                   style={{
@@ -121,26 +675,26 @@ export function HudOverlay({
               </div>
             </div>
 
-            <span className="text-[#845CBC]" aria-hidden="true">
-              ·
-            </span>
+            <span className="text-[#845CBC]" aria-hidden="true">·</span>
 
             {/* Crystal Resonance Energy */}
             <div className="flex items-center gap-1.5">
               <svg
                 viewBox="0 0 16 16"
-                className={`w-4 h-4 ${
-                  hud.crystalOverheated ? 'text-[#fb7185] animate-pulse' : 'text-[#e879f9]'
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
+                  hud.crystalOverheated
+                    ? 'text-[#fb7185] animate-pulse motion-reduce:animate-none'
+                    : 'text-[#e879f9]'
                 }`}
                 fill="currentColor"
                 aria-hidden="true"
               >
                 <path d="M8 1l4 5-4 9-4-9 4-5z" />
               </svg>
-              <span className="font-pixel text-[11px] tracking-wide">
+              <span className="hidden lg:inline font-pixel text-[11px] tracking-wide">
                 {hud.crystalOverheated ? 'Isi Ulang' : 'Kristal'}
               </span>
-              <div className="w-12 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
+              <div className="w-10 sm:w-12 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
                 <div
                   className="h-full transition-transform duration-75 origin-left"
                   style={{
@@ -159,8 +713,8 @@ export function HudOverlay({
             </div>
           </div>
 
-          {/* Stance & Weapon Mode */}
-          <div className="flex items-center gap-2 text-[11px] text-[#B99AE1] flex-wrap">
+          {/* Stance & Weapon Mode (Desktop & spacious tablets) */}
+          <div className="hidden sm:flex items-center gap-2 text-[11px] text-[#B99AE1] flex-wrap">
             <span className="font-mono-num">{ACTION_LABELS[hud.action]}</span>
             <span aria-hidden="true">·</span>
             <span
@@ -208,134 +762,161 @@ export function HudOverlay({
             )}
           </div>
 
-          {/* Compact Story Mode Mission Tracker & Spire Stealth Meter (Top-Left Corner only) */}
+          {/* Story Mode Mission Tracker: Full on Desktop (>=1024px / tall screens), Collapsible on compact landscape */}
           {isStory && hud.story && !dialogActive && (
-            <div className="mt-1 bg-[#0F0A1E]/88 border border-[#4A2C8A] px-2.5 py-2 max-w-[295px]">
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="text-[10px] font-pixel text-[#C9A84C] tracking-wide">
-                  {hud.story.location === 'HUB_01'
-                    ? 'MISI AWAL · AULA CAHAYA'
-                    : 'BAB 1 · MENARA PENJAGA'}
-                </span>
-                {hud.story.pipCompanionActive && (
-                  <span className="font-pixel text-[9px] text-[#fde68a] bg-[#2D1B69] border border-[#845CBC] px-1.5 py-0.5">
-                    Pip Aktif
+            <>
+              <div className="hidden lg:block mt-1 bg-[#0F0A1E]/88 border border-[#4A2C8A] px-2.5 py-2 max-w-[300px]">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-[10px] font-pixel text-[#C9A84C] tracking-wide">
+                    {hud.story.location === 'HUB_01'
+                      ? 'MISI AWAL · AULA CAHAYA'
+                      : 'BAB 1 · MENARA PENJAGA'}
                   </span>
+                  {hud.story.pipCompanionActive && (
+                    <span className="font-pixel text-[9px] text-[#fde68a]">Pip Aktif</span>
+                  )}
+                </div>
+
+                {(hud.story.hasScanBeamsInRoom || hud.story.lockdownRemaining > 0) && (
+                  <div className="mb-1.5 flex items-center gap-2">
+                    <span
+                      className={`font-pixel text-[9px] shrink-0 ${
+                        hud.story.lockdownRemaining > 0
+                          ? 'text-[#fb7185] animate-pulse motion-reduce:animate-none'
+                          : hud.story.stealthExposure > 0.15
+                            ? 'text-[#fde68a]'
+                            : 'text-[#B99AE1]'
+                      }`}
+                    >
+                      {hud.story.lockdownRemaining > 0
+                        ? `LOCKDOWN ${hud.story.lockdownRemaining.toFixed(1)}d`
+                        : 'Sorot Pengintai'}
+                    </span>
+                    <div className="flex-1 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
+                      <div
+                        className="h-full transition-transform duration-75 origin-left"
+                        style={{
+                          backgroundColor:
+                            hud.story.lockdownRemaining > 0
+                              ? '#f43f5e'
+                              : hud.story.stealthExposure > 0.55
+                                ? '#fb7185'
+                                : '#fbbf24',
+                          transform: `scaleX(${
+                            hud.story.lockdownRemaining > 0
+                              ? Math.min(1, hud.story.lockdownRemaining / 5.5)
+                              : Math.max(0.04, hud.story.stealthExposure)
+                          })`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-[#EDE6F8] leading-snug mb-1.5">
+                  {hud.story.activeObjective}
+                </p>
+                <div className="space-y-0.5">
+                  {hud.story.checklist.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`flex items-center justify-between gap-2 text-[10px] ${
+                        item.done ? 'text-[#B99AE1]/70 line-through' : 'text-[#EDE6F8]/90'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1 truncate">
+                        <Check
+                          className={`w-3 h-3 shrink-0 ${
+                            item.done ? 'text-[#C9A84C]' : 'text-[#4A2C8A]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.detail && (
+                        <span className="font-mono-num text-[9px] text-[#B99AE1] shrink-0">
+                          {item.detail}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Compact Collapsible Story Pill on <1024px Landscape */}
+              <div className="lg:hidden pointer-events-auto max-w-[260px]">
+                <button
+                  type="button"
+                  onClick={() => setMobileChecklistOpen((prev) => !prev)}
+                  className="min-h-[36px] px-2.5 py-1 bg-[#0F0A1E]/88 border border-[#4A2C8A] text-[10px] text-[#EDE6F8] flex items-center gap-2 cursor-pointer"
+                >
+                  <span className="font-pixel text-[#C9A84C] shrink-0">Misi</span>
+                  <span className="truncate">{hud.story.activeObjective}</span>
+                  {mobileChecklistOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                </button>
+                {mobileChecklistOpen && (
+                  <div className="mt-1 bg-[#0F0A1E]/95 border border-[#845CBC] p-2 space-y-1">
+                    {hud.story.checklist.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`flex items-center justify-between gap-2 text-[10px] ${
+                          item.done ? 'text-[#B99AE1]/70 line-through' : 'text-[#EDE6F8]'
+                        }`}
+                      >
+                        <span className="truncate">{item.label}</span>
+                        {item.detail && (
+                          <span className="font-mono-num text-[9px] text-[#B99AE1] shrink-0">
+                            {item.detail}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
-
-              {(hud.story.hasScanBeamsInRoom || hud.story.lockdownRemaining > 0) && (
-                <div className="mb-1.5 flex items-center gap-2">
-                  <span
-                    className={`font-pixel text-[9px] shrink-0 ${
-                      hud.story.lockdownRemaining > 0
-                        ? 'text-[#fb7185] animate-pulse'
-                        : hud.story.stealthExposure > 0.15
-                          ? 'text-[#fde68a]'
-                          : 'text-[#B99AE1]'
-                    }`}
-                  >
-                    {hud.story.lockdownRemaining > 0
-                      ? `LOCKDOWN ${hud.story.lockdownRemaining.toFixed(1)}d`
-                      : 'Sorot Pengintai'}
-                  </span>
-                  <div className="flex-1 h-1.5 bg-[#0F0A1E] border border-[#4A2C8A]">
-                    <div
-                      className="h-full transition-transform duration-75 origin-left"
-                      style={{
-                        backgroundColor:
-                          hud.story.lockdownRemaining > 0
-                            ? '#f43f5e'
-                            : hud.story.stealthExposure > 0.55
-                              ? '#fb7185'
-                              : '#fbbf24',
-                        transform: `scaleX(${
-                          hud.story.lockdownRemaining > 0
-                            ? Math.min(1, hud.story.lockdownRemaining / 5.5)
-                            : Math.max(0.04, hud.story.stealthExposure)
-                        })`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <p className="text-[11px] text-[#EDE6F8] leading-snug mb-1.5">
-                {hud.story.activeObjective}
-              </p>
-              <div className="space-y-0.5">
-                {hud.story.checklist.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`flex items-center justify-between gap-2 text-[10px] ${
-                      item.done ? 'text-[#B99AE1]/70 line-through' : 'text-[#EDE6F8]/90'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1 truncate">
-                      <Check
-                        className={`w-3 h-3 shrink-0 ${
-                          item.done ? 'text-[#C9A84C]' : 'text-[#4A2C8A]'
-                        }`}
-                      />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.detail && (
-                      <span className="font-mono-num text-[9px] text-[#B99AE1] shrink-0">
-                        {item.detail}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+            </>
           )}
         </div>
 
         {/* Top-right: Zone/Shards OR Endless Metrics + Buttons */}
-        <div className="flex items-center gap-2.5 pointer-events-auto">
+        <div className="flex items-center gap-2 pointer-events-auto shrink-0">
           {isStory && hud.story ? (
-            <div className="hidden md:flex items-center gap-2.5 text-xs text-[#EDE6F8] mr-1">
-              <span className="text-[#C9A84C] font-medium">{hud.story.locationName}</span>
-              <span className="text-[#4A2C8A]" aria-hidden="true">
-                ·
+            <div className="flex items-center gap-2 text-xs text-[#EDE6F8] mr-0.5">
+              <span className="hidden md:inline text-[#C9A84C] font-medium">
+                {hud.story.locationName}
               </span>
+              <span className="hidden md:inline text-[#4A2C8A]" aria-hidden="true">·</span>
               <span className="font-mono-num text-[#EDE6F8] font-semibold">
-                {hud.story.facetShards} Keping Cahaya
+                {hud.story.facetShards} Keping
               </span>
             </div>
           ) : (
             <>
               <div className="hidden md:flex items-center gap-2.5 text-xs text-[#EDE6F8] mr-1">
                 <span className="text-[#C9A84C] font-medium">{hud.biomeLabel}</span>
-                <span className="text-[#4A2C8A]" aria-hidden="true">
-                  ·
-                </span>
+                <span className="text-[#4A2C8A]" aria-hidden="true">·</span>
                 <span>{hud.zoneName}</span>
-                <span className="text-[#4A2C8A]" aria-hidden="true">
-                  ·
-                </span>
+                <span className="text-[#4A2C8A]" aria-hidden="true">·</span>
                 <span className="text-[#B99AE1]">{hud.weatherLabel}</span>
-                <span className="text-[#4A2C8A]" aria-hidden="true">
-                  ·
-                </span>
+                <span className="text-[#4A2C8A]" aria-hidden="true">·</span>
                 <span className="font-mono-num text-[#F5F0FC] font-semibold">
                   {hud.distanceMeters} m
                 </span>
-                <span className="text-[#4A2C8A]" aria-hidden="true">
-                  ·
-                </span>
+                <span className="text-[#4A2C8A]" aria-hidden="true">·</span>
                 <span className="font-mono-num text-[#f0abfc] font-semibold">
                   {hud.enemiesDefeated} KO
                 </span>
-                <span className="text-[#4A2C8A]" aria-hidden="true">
-                  ·
-                </span>
+                <span className="text-[#4A2C8A]" aria-hidden="true">·</span>
                 <span className="font-mono-num text-[#C9A84C] font-semibold">
                   {hud.feathersCollected} Bulu Emas
                 </span>
               </div>
 
-              <div className="flex md:hidden items-center gap-2 text-xs font-mono-num font-semibold mr-1">
+              <div className="flex md:hidden items-center gap-2 text-xs font-mono-num font-semibold mr-0.5">
                 <span className="text-[#F5F0FC]">{hud.distanceMeters}m</span>
                 <span className="text-[#f0abfc]">{hud.enemiesDefeated}KO</span>
                 <span className="text-[#C9A84C]">{hud.feathersCollected}B</span>
@@ -352,9 +933,9 @@ export function HudOverlay({
               }}
               aria-label="Buka Peta & Dinding Sejarah"
               title="Peta & Dinding Sejarah"
-              className="min-h-[40px] px-2.5 flex items-center gap-1.5 bg-[#0F0A1E]/90 hover:bg-[#2D1B69] text-[#EDE6F8] border border-[#845CBC] font-pixel text-[10px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
+              className="min-h-[42px] min-w-[42px] px-2.5 flex items-center justify-center gap-1.5 bg-[#0F0A1E]/90 hover:bg-[#2D1B69] text-[#EDE6F8] border border-[#845CBC] font-pixel text-[10px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
             >
-              <BookOpen className="w-3.5 h-3.5 text-[#C9A84C]" />
+              <BookOpen className="w-4 h-4 text-[#C9A84C]" aria-hidden="true" />
               <span className="hidden sm:inline">Peta &amp; Sejarah</span>
             </button>
           )}
@@ -365,9 +946,9 @@ export function HudOverlay({
               e.currentTarget.blur();
               onToggleMute();
             }}
-            aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
-            title={hud.muted ? 'Unmute (M)' : 'Mute (M)'}
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center bg-[#0F0A1E]/90 hover:bg-[#2D1B69] text-[#EDE6F8] border border-[#4A2C8A] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
+            aria-label={hud.muted ? 'Nyalakan audio' : 'Matikan audio'}
+            title={hud.muted ? 'Nyalakan audio (M)' : 'Matikan audio (M)'}
+            className="min-w-[42px] min-h-[42px] flex items-center justify-center bg-[#0F0A1E]/90 hover:bg-[#2D1B69] text-[#EDE6F8] border border-[#4A2C8A] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
           >
             {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -378,110 +959,34 @@ export function HudOverlay({
               e.currentTarget.blur();
               onPause();
             }}
-            aria-label="Pause game"
-            title="Pause (Esc)"
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center bg-[#0F0A1E]/90 hover:bg-[#2D1B69] text-[#EDE6F8] border border-[#4A2C8A] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
+            aria-label="Jeda permainan"
+            title="Jeda (Esc)"
+            className="min-w-[42px] min-h-[42px] flex items-center justify-center bg-[#0F0A1E]/90 hover:bg-[#2D1B69] text-[#EDE6F8] border border-[#4A2C8A] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
           >
             <Pause className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Bottom Bar (hidden when DialogBox is visible to avoid overlap) */}
+      {/* Bottom Bar (hidden when DialogBox / MemoryWall is open) */}
       {!dialogActive && (
-        <div className="flex items-end justify-between">
-          <div className="hidden [@media(pointer:coarse)]:flex items-center gap-2 pointer-events-auto">
-            <button
-              type="button"
-              aria-label="Move Left"
-              onPointerDown={() => onVirtualInput({ left: true })}
-              onPointerUp={() => onVirtualInput({ left: false })}
-              onPointerCancel={() => onVirtualInput({ left: false })}
-              onPointerLeave={() => onVirtualInput({ left: false })}
-              className="w-12 h-12 bg-[#0F0A1E]/85 border border-[#4A2C8A] text-[#EDE6F8] font-pixel text-base active:bg-[#4A2C8A]"
-            >
-              &lt;
-            </button>
-            <button
-              type="button"
-              aria-label="Crouch"
-              onPointerDown={() => onVirtualInput({ down: true })}
-              onPointerUp={() => onVirtualInput({ down: false })}
-              onPointerCancel={() => onVirtualInput({ down: false })}
-              onPointerLeave={() => onVirtualInput({ down: false })}
-              className="w-12 h-12 bg-[#0F0A1E]/85 border border-[#4A2C8A] text-[#C9A84C] font-pixel text-xs active:bg-[#4A2C8A]"
-            >
-              Duck
-            </button>
-            <button
-              type="button"
-              aria-label="Move Right"
-              onPointerDown={() => onVirtualInput({ right: true })}
-              onPointerUp={() => onVirtualInput({ right: false })}
-              onPointerCancel={() => onVirtualInput({ right: false })}
-              onPointerLeave={() => onVirtualInput({ right: false })}
-              className="w-12 h-12 bg-[#0F0A1E]/85 border border-[#4A2C8A] text-[#EDE6F8] font-pixel text-base active:bg-[#4A2C8A]"
-            >
-              &gt;
-            </button>
-          </div>
-
-          <p className="hidden sm:block mx-auto text-[11px] text-[#EDE6F8]/80 tracking-wide">
-            {isStory
-              ? 'A/D: Jalan · Space: Lompat/Terbang · Shift: Lari Cepat · Q / Klik Kanan: Ganti Senjata · F / Klik Kiri: Serang · E: Interaksi'
-              : 'F / Klik Kiri: Serang · Q / Klik Kanan: Ganti Pedang/Lempar · Shift: Lari Cepat · Space: Lompat/Terbang · S: Menunduk'}
-          </p>
-
-          <div className="hidden [@media(pointer:coarse)]:flex items-center gap-2 pointer-events-auto">
-            {isStory && hud.story?.nearbyPrompt && (
-              <button
-                type="button"
-                aria-label="Interact"
-                onPointerDown={onInteract}
-                className="min-w-[46px] h-12 px-2 bg-[#2D1B69]/90 border border-[#C9A84C] text-[#C9A84C] font-pixel text-[11px] active:bg-[#4A2C8A] whitespace-nowrap"
-              >
-                [E]
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label="Switch Weapon Mode"
-              onPointerDown={onSwitchWeapon}
-              className="min-w-[44px] h-12 px-2 bg-[#2D1B69]/85 border border-[#845CBC] text-[#EDE6F8] font-pixel text-[11px] active:bg-[#4A2C8A] whitespace-nowrap"
-            >
-              {hud.weaponMode === 'sword' ? 'Swd' : 'Orb'}
-            </button>
-            <button
-              type="button"
-              aria-label="Attack"
-              onPointerDown={() => onSetAttackHeld(true)}
-              onPointerUp={() => onSetAttackHeld(false)}
-              onPointerCancel={() => onSetAttackHeld(false)}
-              onPointerLeave={() => onSetAttackHeld(false)}
-              className="min-w-[48px] h-12 px-2.5 bg-[#6B3FA0]/90 border border-[#EDE6F8] text-white font-pixel text-xs active:bg-[#845CBC] whitespace-nowrap"
-            >
-              Hit
-            </button>
-            <button
-              type="button"
-              aria-label="Dash"
-              onPointerDown={() => onVirtualInput({ dashJustPressed: true })}
-              className="w-12 h-12 bg-[#2D1B69]/85 border border-[#845CBC] text-[#EDE6F8] font-pixel text-xs active:bg-[#4A2C8A]"
-            >
-              Dash
-            </button>
-            <button
-              type="button"
-              aria-label="Jump and Glide"
-              onPointerDown={() => onVirtualInput({ jumpHeld: true, jumpJustPressed: true })}
-              onPointerUp={() => onVirtualInput({ jumpHeld: false })}
-              onPointerCancel={() => onVirtualInput({ jumpHeld: false })}
-              onPointerLeave={() => onVirtualInput({ jumpHeld: false })}
-              className="w-14 h-12 bg-[#6B3FA0]/90 border border-[#EDE6F8] text-white font-pixel text-xs active:bg-[#845CBC]"
-            >
-              Jump
-            </button>
-          </div>
+        <div className="flex items-end justify-between gap-2">
+          {showTouchControls ? (
+            <MobileControllerDeck
+              hud={hud}
+              compact={true}
+              onInteract={onInteract}
+              onVirtualInput={onVirtualInput}
+              onSwitchWeapon={onSwitchWeapon}
+              onSetAttackHeld={onSetAttackHeld}
+            />
+          ) : (
+            <p className="hidden sm:block mx-auto text-[11px] text-[#EDE6F8]/82 tracking-wide">
+              {isStory
+                ? 'A/D: Jalan · Space: Lompat/Terbang · Shift: Lari Cepat · Q / Klik Kanan: Ganti Senjata · F / Klik Kiri: Serang · E: Interaksi'
+                : 'F / Klik Kiri: Serang · Q / Klik Kanan: Ganti Pedang/Lempar · Shift: Lari Cepat · Space: Lompat/Terbang · S: Menunduk'}
+            </p>
+          )}
         </div>
       )}
     </div>

@@ -191,6 +191,7 @@ export class GameEngine {
   private impactFlashTimer = 0;
   private activeZoneName = 'Taman Cahaya Bulan';
   private reducedMotion = false;
+  private reducedMotionMedia: MediaQueryList | null = null;
 
   private feathersCollected = 0;
   private enemiesDefeated = 0;
@@ -263,7 +264,8 @@ export class GameEngine {
 
     if (typeof window !== 'undefined') {
       if (window.matchMedia) {
-        this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        this.reducedMotionMedia = window.matchMedia('(prefers-reduced-motion: reduce)');
+        this.reducedMotion = this.reducedMotionMedia.matches;
       }
       try {
         const saved = Number(window.localStorage.getItem(BEST_DISTANCE_STORAGE_KEY) || '0');
@@ -472,7 +474,7 @@ export class GameEngine {
     e.preventDefault();
   };
 
-  private handleBlur = (): void => {
+  private clearHeldInputs = (): void => {
     this.heldKeys.clear();
     this.mouseAttackHeld = false;
     this.virtualAttackHeld = false;
@@ -483,11 +485,29 @@ export class GameEngine {
     this.audio.stopGlideHum();
   };
 
+  private handleBlur = (): void => {
+    this.clearHeldInputs();
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.clearHeldInputs();
+    } else {
+      this.lastTimestamp = performance.now();
+    }
+  };
+
+  private handleReducedMotionChange = (e: MediaQueryListEvent): void => {
+    this.reducedMotion = e.matches;
+  };
+
   private bindEvents(): void {
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.reducedMotionMedia?.addEventListener('change', this.handleReducedMotionChange);
     this.canvas.addEventListener('mousedown', this.handleMouseDown);
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
   }
@@ -502,6 +522,8 @@ export class GameEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.reducedMotionMedia?.removeEventListener('change', this.handleReducedMotionChange);
     this.canvas.removeEventListener('mousedown', this.handleMouseDown);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
   }
@@ -722,9 +744,7 @@ export class GameEngine {
   public setPhase(next: GamePhase): void {
     this.phase = next;
     if (next !== 'PLAYING') {
-      this.mouseAttackHeld = false;
-      this.virtualAttackHeld = false;
-      this.audio.stopGlideHum();
+      this.clearHeldInputs();
     }
     this.emitHud(true);
   }
@@ -3705,6 +3725,7 @@ export class GameEngine {
     onCompleteEffect?: DialogSession['onCompleteEffect']
   ): void {
     if (lines.length === 0) return;
+    this.clearHeldInputs();
     const first = lines[0];
     this.activeDialog = {
       id,
@@ -4064,6 +4085,7 @@ export class GameEngine {
 
   public openMemoryWall(): void {
     if (this.mode !== 'story') return;
+    this.clearHeldInputs();
     this.activeDialog = null;
     this.memoryWallOpen = true;
     if (!this.storyProgress.memoryWallChecked) {

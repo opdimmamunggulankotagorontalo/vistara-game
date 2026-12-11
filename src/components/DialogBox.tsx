@@ -10,7 +10,7 @@ interface DialogBoxProps {
 function SpeakerPortrait({ speaker }: { speaker: SpeakerId }) {
   if (speaker === 'TIMO') {
     return (
-      <svg viewBox="0 0 32 32" className="w-12 h-12 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">
+      <svg viewBox="0 0 32 32" className="w-11 h-11 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">
         <rect width="32" height="32" fill="#1A1230" />
         {/* Ear tufts */}
         <rect x="6" y="4" width="4" height="4" fill="#B99AE1" />
@@ -33,7 +33,7 @@ function SpeakerPortrait({ speaker }: { speaker: SpeakerId }) {
 
   if (speaker === 'PIP') {
     return (
-      <svg viewBox="0 0 32 32" className="w-12 h-12 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">
+      <svg viewBox="0 0 32 32" className="w-11 h-11 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">
         <rect width="32" height="32" fill="#1A1230" />
         {/* Crystal Wings */}
         <rect x="2" y="12" width="5" height="7" fill="#845CBC" />
@@ -59,7 +59,7 @@ function SpeakerPortrait({ speaker }: { speaker: SpeakerId }) {
 
   if (speaker === 'ANCHOR' || speaker === 'GATE' || speaker === 'MEMORY') {
     return (
-      <svg viewBox="0 0 32 32" className="w-12 h-12 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">
+      <svg viewBox="0 0 32 32" className="w-11 h-11 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">
         <rect width="32" height="32" fill="#1A1230" />
         <rect x="14" y="4" width="4" height="24" fill="#6B3FA0" />
         <rect x="10" y="8" width="12" height="16" fill="#845CBC" />
@@ -71,7 +71,7 @@ function SpeakerPortrait({ speaker }: { speaker: SpeakerId }) {
 
   // TARA Portrait (White-lavender hair, purple eyes, gold Choice Stone pin)
   return (
-    <svg viewBox="0 0 32 32" className="w-12 h-12 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 32 32" className="w-11 h-11 sm:w-14 sm:h-14 shrink-0" aria-hidden="true">
       <rect width="32" height="32" fill="#1A1230" />
       {/* Hair back */}
       <rect x="7" y="5" width="18" height="18" fill="#B99AE1" />
@@ -98,9 +98,17 @@ export function DialogBox({ session, onAdvance, onSelectChoice }: DialogBoxProps
   const [visibleChars, setVisibleChars] = useState(0);
 
   useEffect(() => {
-    setVisibleChars(0);
     if (!line) return;
     const total = line.text.length;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) {
+      setVisibleChars(total);
+      return;
+    }
+
+    setVisibleChars(0);
     const timer = window.setInterval(() => {
       setVisibleChars((prev) => {
         if (prev >= total) {
@@ -130,11 +138,12 @@ export function DialogBox({ session, onAdvance, onSelectChoice }: DialogBoxProps
   };
 
   return (
-    <div className="absolute inset-x-3 bottom-3 sm:inset-x-6 sm:bottom-4 z-20 pointer-events-auto flex justify-center">
+    <div className="absolute inset-x-3 bottom-3 sm:inset-x-6 sm:bottom-4 z-30 pointer-events-auto flex justify-center safe-area-p">
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={`Dialog dengan ${line.speakerName}`}
-        className="w-full max-w-2xl bg-[#0F0A1E] border-2 border-[#845CBC] shadow-[0_8px_0_rgba(15,10,30,0.92)] p-3 sm:p-4"
+        className="w-full max-w-2xl bg-[#0F0A1E]/98 border-2 border-[#845CBC] shadow-[0_8px_0_rgba(15,10,30,0.92)] p-3.5 sm:p-4 max-h-[65dvh] overflow-y-auto"
       >
         <div className="flex items-start gap-3">
           <div className="border-2 border-[#4A2C8A] bg-[#1A1230] p-0.5 shrink-0">
@@ -142,23 +151,23 @@ export function DialogBox({ session, onAdvance, onSelectChoice }: DialogBoxProps
           </div>
 
           <div className="flex-1 min-w-0">
-            <div className="flex items-baseline justify-between gap-2 border-b border-[#2D1B69] pb-1 mb-1.5">
-              <div className="flex items-baseline gap-2 min-w-0">
+            <div className="flex items-baseline justify-between gap-2 border-b border-[#2D1B69] pb-1.5 mb-2">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
                 <span className="font-pixel text-xs sm:text-sm text-[#C9A84C] tracking-wide">
                   {line.speakerName}
                 </span>
-                <span className="text-[10px] sm:text-[11px] text-[#B99AE1] truncate">
+                <span className="text-[11px] text-[#B99AE1] truncate max-w-full">
                   {line.speakerTitle}
                 </span>
               </div>
-              <span className="font-mono-num text-[10px] text-[#845CBC] shrink-0">
+              <span className="font-mono-num text-[11px] text-[#B99AE1]/80 shrink-0">
                 {session.lineIndex + 1}/{session.lines.length}
               </span>
             </div>
 
             <p
               onClick={handlePrimaryInteract}
-              className="text-xs sm:text-sm text-[#EDE6F8] leading-relaxed min-h-[2.75rem] cursor-pointer"
+              className="text-[13px] sm:text-sm text-[#EDE6F8] leading-relaxed min-h-[2.75rem] cursor-pointer"
             >
               {displayedText}
             </p>
@@ -166,7 +175,7 @@ export function DialogBox({ session, onAdvance, onSelectChoice }: DialogBoxProps
         </div>
 
         {hasChoices && !isTyping ? (
-          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {line.choices!.map((choice) => (
               <button
                 key={choice.id}
@@ -175,7 +184,7 @@ export function DialogBox({ session, onAdvance, onSelectChoice }: DialogBoxProps
                   e.currentTarget.blur();
                   onSelectChoice(choice.id);
                 }}
-                className="text-left px-3 py-2 bg-[#1A1230] hover:bg-[#4A2C8A] border border-[#C9A84C] text-[#EDE6F8] text-xs leading-snug transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9A84C]"
+                className="min-h-[48px] sm:min-h-[44px] text-left px-3.5 py-2.5 bg-[#1A1230] hover:bg-[#4A2C8A] active:bg-[#6B3FA0] border border-[#C9A84C] text-[#EDE6F8] text-xs sm:text-[13px] leading-snug transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
               >
                 <span className="font-pixel text-[#C9A84C] mr-1.5">[{choice.id}]</span>
                 <span>{choice.label}</span>
@@ -183,16 +192,19 @@ export function DialogBox({ session, onAdvance, onSelectChoice }: DialogBoxProps
             ))}
           </div>
         ) : (
-          <div className="mt-2 flex items-center justify-end">
+          <div className="mt-3 flex items-center justify-end">
             <button
               type="button"
               onClick={(e) => {
                 e.currentTarget.blur();
                 handlePrimaryInteract();
               }}
-              className="px-3 py-1 bg-[#2D1B69] hover:bg-[#4A2C8A] border border-[#B99AE1] text-[#EDE6F8] font-pixel text-[10px] tracking-wider cursor-pointer transition-colors"
+              className="min-h-[44px] px-4 py-2 bg-[#2D1B69] hover:bg-[#4A2C8A] active:bg-[#6B3FA0] border border-[#B99AE1] text-[#EDE6F8] font-pixel text-[11px] tracking-wider cursor-pointer transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A84C]"
             >
-              {isTyping ? 'Lompati [E]' : 'Lanjut [E / Space]'}
+              <span>{isTyping ? 'Lompati' : 'Lanjut'}</span>
+              <span className="hidden sm:inline text-[#B99AE1] ml-1.5">
+                {isTyping ? '[E]' : '[E / Space]'}
+              </span>
             </button>
           </div>
         )}
